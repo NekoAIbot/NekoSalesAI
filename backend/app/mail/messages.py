@@ -95,6 +95,8 @@ def credentials(
     widget_token: str | None = None,
     agents: tuple[AgentCredentials, ...] = (),
     workspace_profile_id: int | None = None,
+    verification_code: str | None = None,
+    verification_expiry_minutes: int = 15,
 ) -> Message:
     """The one email that carries secrets, and the only time they exist in full.
 
@@ -107,6 +109,10 @@ def credentials(
     describe the purchase: the second agent's credentials would simply be
     missing from the only email that will ever contain them. ``api_key`` and
     ``widget_token`` are the one-agent spelling of the same thing.
+
+    ``verification_code`` optionally carries a single-use email verification
+    code in the same message, so a provisioning buyer can verify email ownership
+    and sign in without a second delivery.
     """
     if not agents and (api_key or widget_token):
         agents = (AgentCredentials(label="", api_key=api_key, widget_token=widget_token),)
@@ -119,8 +125,18 @@ def credentials(
     if temporary_password:
         lines.append(
             f"  Temporary password   {temporary_password}\n\n"
-            f"Change it after your first sign-in. We cannot send it again — it is "
-            f"stored only as a hash, so a replacement is a reset, not a copy.\n"
+            f"After you verify your email, sign in with this address and this "
+            f"password, then change it. We cannot send it again — it is stored "
+            f"only as a hash, so a replacement is a reset, not a copy.\n"
+        )
+
+    if verification_code:
+        lines.append(
+            f"Email verification code  {verification_code}\n\n"
+            f"Before signing in, enter this code at "
+            f"{settings.PUBLIC_BASE_URL}/api/v1/auth/email-verification/verify. "
+            f"It expires in {verification_expiry_minutes} minutes and can be "
+            f"used once. If you did not request this, ignore this email.\n"
         )
 
     # Named only when there is more than one, so a customer who bought a single

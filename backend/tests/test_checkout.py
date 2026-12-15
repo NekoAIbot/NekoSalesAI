@@ -13,6 +13,7 @@ gives away a workspace nobody paid for.
 import hashlib
 import hmac
 import json
+import re
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -415,18 +416,60 @@ def test_only_the_hash_of_the_api_key_is_stored(db, paid_order):
     assert result.profiles[0].api_key not in stored
 
 
-def test_provisioning_creates_an_admin_login_for_the_buyer(db, paid_order):
+def test_provisioning_creates_a_tenant_owner_for_the_buyer(db, client, outbox, paid_order):
     result = ProvisioningService(db).provision(paid_order)
 
     user = db.query(User).filter(User.email == paid_order.buyer_email).first()
 
     assert user is not None
-    assert user.is_admin is True
+    # A paid-order buyer is an ordinary tenant owner, not a platform admin.
+    assert user.is_admin is False
+    assert user.email_verified is False
+    assert user.password_is_temp is True
     assert user.organization_id == result.profiles[0].organization_id
     assert result.temporary_password
     assert user.password_hash != result.temporary_password
     from app.core.security import verify_password
     assert verify_password(result.temporary_password, user.password_hash) is True
+
+    # The shared provisioning hook delivers one activation email with both the
+    # one-time code and the temporary password. The buyer cannot log in until
+    # the existing email-verification endpoint consumes the code.
+    activation = next(
+        message
+        for message in outbox.outbox
+        if message.to == paid_order.buyer_email
+        and "Email verification code" in message.body
+    )
+    assert "Temporary password" in activation.body
+    code_match = re.search(r"Email verification code\s+(\d{6})", activation.body)
+    assert code_match
+    code = code_match.group(1)
+
+    denied = client.post(
+        "/api/v1/auth/login",
+        json={"email": paid_order.buyer_email, "password": result.temporary_password},
+    )
+    assert denied.status_code == 403
+    assert "Email verification required" in denied.json()["detail"]
+
+    verified = client.post(
+        "/api/v1/auth/email-verification/verify",
+        json={"email": paid_order.buyer_email, "code": code},
+    )
+    assert verified.status_code == 200, verified.text
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": paid_order.buyer_email, "password": result.temporary_password},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200, me.text
+    assert me.json()["password_is_temp"] is True
+
+
 
 
 # ---------- delivering a two-product purchase ----------

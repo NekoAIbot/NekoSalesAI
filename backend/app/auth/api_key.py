@@ -34,7 +34,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
+from app.models.order import Order
 from app.models.workspace_profile import PROVISION_READY, WorkspaceProfile
+from app.models.user import User
 from app.payments.provisioning import API_KEY_PREFIX_LENGTH, hash_api_key
 
 # Presented by server-to-server callers. Named for the header it arrives in so
@@ -50,6 +52,29 @@ def _unauthorized(detail: str) -> HTTPException:
         # guess from a bare 401.
         headers={"WWW-Authenticate": API_KEY_HEADER},
     )
+
+
+def _ensure_workspace_active(profile: WorkspaceProfile, db: Session) -> None:
+    """Require a paid order whose buyer is active and has verified email.
+
+    The API key is a workspace machine credential, not a personal login. The
+    order buyer is the activation anchor: the account that received the key and
+    owns the mailbox that activated the workspace. The check deliberately does
+    not require the buyer's password or temporary-password replacement, so a
+    legitimate server-to-server client is not coupled to a browser completing a
+    manual password change. An unbound, unpaid, disabled or unverified workspace
+    is refused with the same generic 401 as a wrong key.
+    """
+    if profile.order_id is None:
+        raise _unauthorized("That API key is not valid.")
+    order = db.get(Order, profile.order_id)
+    if order is None or not order.is_paid:
+        raise _unauthorized("That API key is not valid.")
+    buyer = db.execute(
+        select(User).where(User.email == order.buyer_email)
+    ).scalars().first()
+    if buyer is None or not buyer.is_active or not buyer.email_verified:
+        raise _unauthorized("That API key is not valid.")
 
 
 def workspace_from_api_key(
@@ -104,4 +129,5 @@ def workspace_from_api_key(
             ),
         )
 
+    _ensure_workspace_active(matched, db)
     return matched

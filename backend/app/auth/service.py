@@ -11,6 +11,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.eligibility import login_eligibility
 from app.auth.schemas import (
     LoginRequest,
     RegisterRequest,
@@ -140,12 +141,18 @@ class AuthService:
         return user
 
     def change_password(self, user, current_password: str, new_password: str) -> None:
-        """Verify the current password and save a policy-compliant replacement."""
+        """Verify the current password and save a policy-compliant replacement.
+
+        Replacing a temporary password also clears the temporary flag, so the
+        normal change endpoint can complete the same mandatory replacement as
+        the force-change endpoint.
+        """
         if not verify_password(current_password, user.password_hash):
             raise ValueError("Current password is incorrect.")
 
         validate_password_policy(new_password)
         user.password_hash = hash_password(new_password)
+        user.password_is_temp = False
         self.db.commit()
 
     def force_change_password(self, user, new_password: str) -> None:
@@ -180,7 +187,7 @@ class AuthService:
             full_name=data.full_name,
             email=data.email,
             password_hash=hash_password(data.password),
-            is_admin=True,
+            is_admin=False,
             organization_id=org.id,
         )
 
@@ -225,9 +232,9 @@ class AuthService:
         ):
             raise ValueError("Invalid email or password.")
 
-        # Password-valid users cannot receive a session until email is verified.
-        if not user.email_verified:
-            raise ValueError("EMAIL_UNVERIFIED")
+        reason = login_eligibility(user)
+        if reason is not None:
+            raise ValueError(reason)
 
         # If TOTP is enabled, require TOTP code
         if user.totp_enabled:
@@ -253,8 +260,9 @@ class AuthService:
         if not verify_password(password, user.password_hash):
             raise ValueError("Invalid email or password.")
 
-        if not user.email_verified:
-            raise ValueError("EMAIL_UNVERIFIED")
+        reason = login_eligibility(user)
+        if reason is not None:
+            raise ValueError(reason)
 
         if not user.totp_enabled or not user.totp_secret:
             raise ValueError("TOTP not enabled for this account.")
@@ -280,6 +288,12 @@ class AuthService:
         if not verify_password(password, user.password_hash):
             raise ValueError("Invalid email or password.")
 
+        # Check eligibility before consuming a recovery code. An ineligible
+        # account must not receive a token or burn a valid recovery code.
+        reason = login_eligibility(user)
+        if reason is not None:
+            raise ValueError(reason)
+
         if not user.totp_enabled:
             raise ValueError("TOTP not enabled for this account.")
 
@@ -298,8 +312,8 @@ class AuthService:
     # Email Verification
     # ===========================
 
-    def _send_email_verification(self, user_id: int, email: str) -> None:
-        """Generate and send email verification code."""
+    def _issue_email_verification_code(self, user_id: int) -> str:
+        """Create a single-use, hashed verification code for a user."""
         # Invalidate any existing codes for this user
         existing_codes = self.db.query(EmailVerificationCode).filter(
             EmailVerificationCode.user_id == user_id
@@ -319,8 +333,45 @@ class AuthService:
         )
         self.db.add(verification)
         self.db.commit()
+        return code
 
+    def _send_email_verification(self, user_id: int, email: str) -> None:
+        """Generate and send email verification code."""
+        code = self._issue_email_verification_code(user_id)
         _send_verification_email(email, code)
+
+    def send_workspace_activation(
+        self,
+        user,
+        temporary_password: str,
+        *,
+        company_name: str,
+        agents: tuple = (),
+        workspace_profile_id: int | None = None,
+    ):
+        """Send a one-time verification code with the temporary password.
+
+        The code proves the buyer controls the email address before login. The
+        temporary password is delivered in the same message so the buyer does
+        not need a second email, but it remains unusable until
+        ``email_verified`` is true. The existing verification endpoint consumes
+        the code atomically, so replay and attempt limits are enforced there.
+        """
+        code = self._issue_email_verification_code(user.id)
+        from app.mail.messages import credentials
+
+        message = credentials(
+            to=user.email,
+            company_name=company_name,
+            temporary_password=temporary_password,
+            api_key=None,
+            widget_token=None,
+            agents=agents,
+            workspace_profile_id=workspace_profile_id,
+            verification_code=code,
+            verification_expiry_minutes=EMAIL_CODE_EXPIRY_MINUTES,
+        )
+        return send(message)
 
     def send_email_verification(self, email: str) -> None:
         """Resend email verification code with cooldown."""
