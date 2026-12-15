@@ -340,6 +340,7 @@ class ProvisioningService:
                 agents.append(ProvisionedAgent(profile=profile))
         if agents:
             self.db.commit()
+            self._send_activation_email(order, tuple(agents))
 
         if not agents:
             raise ProvisioningError(
@@ -469,8 +470,11 @@ class ProvisioningService:
                     full_name=order.buyer_name or order.buyer_email,
                     organization_id=org.id,
                     password_hash=hash_password(raw_temp_password),
-                    is_admin=True,
+                    password_is_temp=True,
+                    email_verified=False,
+                    is_admin=False,
                 )
+
                 self.db.add(buyer_user)
                 new_user_created = True
             steps[STEP_ADMIN] = _dt.now(_tz.utc).isoformat()
@@ -492,6 +496,72 @@ class ProvisioningService:
             self.db.commit()
 
         return tuple(agents)
+
+    def _send_activation_email(
+        self,
+        order: Order,
+        agents: tuple[ProvisionedAgent, ...],
+    ) -> None:
+        """Email a newly created buyer a one-time code and temporary password.
+
+        The code proves email ownership before login; the temporary password
+        is unusable until ``email_verified`` is true. Existing buyers are not
+        sent a second activation. A delivery failure is logged but does not
+        fail the committed provisioning transaction: the buyer stays
+        unverified and cannot log in, so support can reissue a reset rather
+        than bypassing the ownership gate.
+        """
+        new_agent = next((agent for agent in agents if agent.temporary_password), None)
+        if new_agent is None:
+            return
+
+        from app.auth.service import AuthService
+        from app.mail.messages import AgentCredentials
+        from app.models.user import User
+        from app.products.config import ROLE_LABELS
+        from app.repositories.user_repository import UserRepository
+
+        user = (
+            self.db.execute(
+                select(User).where(User.email == order.buyer_email)
+            )
+            .scalars()
+            .first()
+        )
+        if user is None or user.email_verified:
+            return
+
+        credentials_agents = tuple(
+            AgentCredentials(
+                label=ROLE_LABELS.get(agent.profile.role, agent.profile.role),
+                api_key=agent.profile.api_key,
+                widget_token=agent.profile.widget_token,
+            )
+            for agent in agents
+        )
+        try:
+            result = AuthService(
+                UserRepository(self.db), self.db
+            ).send_workspace_activation(
+                user,
+                new_agent.temporary_password,
+                company_name=new_agent.profile.company_name,
+                agents=credentials_agents,
+                workspace_profile_id=new_agent.profile.id,
+            )
+        except Exception:
+            logger.exception(
+                "Could not send workspace activation email for order %s",
+                order.paystack_reference,
+            )
+            return
+        if not result.sent:
+            logger.warning(
+                "Workspace activation email to %s was not sent for order %s: %s",
+                user.email,
+                order.paystack_reference,
+                result.error,
+            )
 
     def rotate_api_key(self, agent: ProvisionedAgent) -> str:
         """Rotate the API key for an agent. Returns the new key."""

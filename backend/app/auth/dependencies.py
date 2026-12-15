@@ -3,6 +3,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 
+from app.auth.eligibility import (
+    ACCOUNT_INACTIVE,
+    EMAIL_UNVERIFIED,
+    PASSWORD_CHANGE_REQUIRED,
+    session_eligibility,
+)
 from app.config.settings import settings
 from app.database.session import get_db
 from app.models.user import User
@@ -12,10 +18,10 @@ security = HTTPBearer()
 security_optional = HTTPBearer(auto_error=False)
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db),
-):
+def _authenticated_user(
+    credentials: HTTPAuthorizationCredentials,
+    db: Session,
+) -> User:
     token = credentials.credentials
 
     try:
@@ -39,6 +45,60 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found.",
+        )
+
+    return user
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """Strict authenticated user for every protected workspace operation."""
+    user = _authenticated_user(credentials, db)
+    reason = session_eligibility(user, allow_temporary=False)
+
+    if reason == EMAIL_UNVERIFIED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email verification required.",
+        )
+    if reason == ACCOUNT_INACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account disabled.",
+        )
+    if reason == PASSWORD_CHANGE_REQUIRED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password change required.",
+        )
+
+    return user
+
+
+def get_current_user_minimal(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+) -> User:
+    """Authenticated user for the minimum password-change/status endpoints.
+
+    A temporary password is allowed here so the holder can replace it. Every
+    other workspace route uses ``get_current_user`` and remains blocked until
+    the replacement is complete.
+    """
+    user = _authenticated_user(credentials, db)
+    reason = session_eligibility(user, allow_temporary=True)
+
+    if reason == EMAIL_UNVERIFIED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email verification required.",
+        )
+    if reason == ACCOUNT_INACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account disabled.",
         )
 
     return user

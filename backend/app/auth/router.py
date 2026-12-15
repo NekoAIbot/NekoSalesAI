@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, get_current_user_minimal
 from app.auth.schemas import (
     ForceChangePasswordRequest,
     ChangePasswordRequest,
@@ -32,6 +32,23 @@ router = APIRouter(
     prefix="/auth",
     tags=["Authentication"],
 )
+
+
+def _auth_error(exc: ValueError) -> HTTPException:
+    """Map shared eligibility codes to appropriate public HTTP errors."""
+    code = str(exc)
+    if code == "EMAIL_UNVERIFIED":
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email verification required.",
+        )
+    if code == "ACCOUNT_INACTIVE":
+        # Do not disclose account state; invalid credentials are indistinguishable.
+        return HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=code)
 
 
 @router.post(
@@ -70,9 +87,7 @@ def login(
         }
 
     except ValueError as e:
-        code = status.HTTP_403_FORBIDDEN if str(e) == "EMAIL_UNVERIFIED" else status.HTTP_401_UNAUTHORIZED
-        message = "Email verification required." if code == status.HTTP_403_FORBIDDEN else str(e)
-        raise HTTPException(status_code=code, detail=message) from e
+        raise _auth_error(e) from e
 
 
 @router.post(
@@ -99,9 +114,7 @@ def login_with_totp(
         }
 
     except ValueError as e:
-        code = status.HTTP_403_FORBIDDEN if str(e) == "EMAIL_UNVERIFIED" else status.HTTP_401_UNAUTHORIZED
-        message = "Email verification required." if code == status.HTTP_403_FORBIDDEN else str(e)
-        raise HTTPException(code, message) from e
+        raise _auth_error(e) from e
 
 
 @router.post(
@@ -128,7 +141,7 @@ def login_with_recovery_code(
         }
 
     except ValueError as e:
-        raise HTTPException(401, str(e)) from e
+        raise _auth_error(e) from e
 
 
 @router.get(
@@ -136,7 +149,7 @@ def login_with_recovery_code(
     response_model=UserResponse,
 )
 def current_user(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_minimal),
 ):
     return UserResponse(
         id=current_user.id,
@@ -145,6 +158,7 @@ def current_user(
         is_active=current_user.is_active,
         is_admin=current_user.is_admin,
         email_verified=current_user.email_verified,
+        password_is_temp=current_user.password_is_temp,
         totp_enabled=current_user.totp_enabled,
         organization_id=current_user.organization_id,
         organization_name=current_user.organization.name if current_user.organization else None,
@@ -186,7 +200,7 @@ def update_profile(
 )
 def change_password(
     payload: ChangePasswordRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_minimal),
     db: Session = Depends(get_db),
 ):
     """Change password securely verifying current password and policy."""
@@ -211,7 +225,7 @@ def change_password(
 )
 def force_change_password(
     payload: ForceChangePasswordRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_minimal),
     db: Session = Depends(get_db),
 ):
     """Replace a temporary password right after the first sign-in."""
