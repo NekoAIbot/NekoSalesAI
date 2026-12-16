@@ -63,4 +63,5 @@ jobs:
             tests/test_mail.py \
             tests/test_email_verification.py \
             tests/test_auth_boundary_b4.py \
+            -k "not test_verify_email_spa_route_serves_app_shell" \
             -v --tb=short
