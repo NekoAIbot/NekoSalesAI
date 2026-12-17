@@ -237,11 +237,24 @@ def test_product_switching_pricing_and_quote_integrity(client, storefront, db):
     assert support_alias_resp.json()["total_minor"] == 151_500_00
 
 
-def test_checkout_preserves_selected_product_from_quote(client, storefront, db):
+def test_checkout_preserves_selected_product_from_quote(client, storefront, db, monkeypatch):
     """Verify that raising a checkout order with a Support Agent quote reference
 
     correctly generates an order for Support Agent, not Sales Agent.
     """
+    from app.payments.paystack import PaystackClient
+
+    class FakeCheckout:
+        def __init__(self):
+            self.reference = "fake_test_reference"
+            self.authorization_url = "https://checkout.paystack.com/fake_test_reference"
+            self.access_code = "fake_access_code"
+
+    def fake_initialize(self, **kwargs):
+        return FakeCheckout()
+
+    monkeypatch.setattr(PaystackClient, "initialize", fake_initialize)
+
     # 1. Create a Support Agent quote
     support_quote_resp = client.post(
         "/api/v1/pricing/quote",

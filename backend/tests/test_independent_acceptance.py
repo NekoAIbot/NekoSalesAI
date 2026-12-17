@@ -223,6 +223,18 @@ def test_auth_lifecycle_and_token_validation(client, db):
     dup_resp = client.post("/api/v1/auth/register", json=reg_data)
     assert dup_resp.status_code == 400
 
+    # Unverified accounts must not receive a session.
+    pre_login_resp = client.post("/api/v1/auth/login", json={
+        "email": "amina@lagostech.ng",
+        "password": "SecurePassword!2026",
+    })
+    assert pre_login_resp.status_code == 403
+
+    # Verify the new account's email, then login.
+    user = db.query(User).filter_by(id=user_info["id"]).one()
+    user.email_verified = True
+    db.commit()
+
     # 2. Login
     login_resp = client.post("/api/v1/auth/login", json={
         "email": "amina@lagostech.ng",
@@ -279,6 +291,7 @@ def test_customer_organization_isolation(client, db):
         password_hash="fakehash",
         is_active=True,
         is_admin=False,
+        email_verified=True,
         organization_id=org_a.id,
     )
     db.add(user_a)
@@ -295,6 +308,7 @@ def test_customer_organization_isolation(client, db):
         password_hash="fakehash",
         is_active=True,
         is_admin=False,
+        email_verified=True,
         organization_id=org_b.id,
     )
     db.add(user_b)

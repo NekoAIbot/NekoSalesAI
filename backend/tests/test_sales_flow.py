@@ -77,6 +77,7 @@ def desk_headers(client, storefront, db) -> dict[str, str]:
 
     user = db.query(User).filter(User.email == credentials["email"]).first()
     user.organization_id = storefront.id
+    user.email_verified = True
     db.commit()
 
     token = client.post(
@@ -462,7 +463,7 @@ def test_a_request_cannot_be_decided_twice(client, thread, desk_headers):
     assert second.status_code == 409
 
 
-def test_visitor_email_creates_a_lead(client, thread, db):
+def test_visitor_email_creates_a_lead(client, thread, db, desk_headers):
     client.patch(
         f"/api/v1/sales/conversations/{thread}/visitor",
         json={
@@ -472,7 +473,7 @@ def test_visitor_email_creates_a_lead(client, thread, db):
         },
     )
 
-    leads = client.get("/api/v1/leads/").json()
+    leads = client.get("/api/v1/leads/", headers=desk_headers).json()
     captured = [
         lead for lead in leads if lead["email"] == "amara@brightretail.ng"
     ]
@@ -483,14 +484,14 @@ def test_visitor_email_creates_a_lead(client, thread, db):
     assert captured[0]["source"] == "AI Chat"
 
 
-def test_repeat_visitor_email_does_not_duplicate_the_lead(client, thread, db):
+def test_repeat_visitor_email_does_not_duplicate_the_lead(client, thread, db, desk_headers):
     for _ in range(3):
         client.patch(
             f"/api/v1/sales/conversations/{thread}/visitor",
             json={"email": "repeat@brightretail.ng"},
         )
 
-    leads = client.get("/api/v1/leads/").json()
+    leads = client.get("/api/v1/leads/", headers=desk_headers).json()
     matched = [
         lead for lead in leads if lead["email"] == "repeat@brightretail.ng"
     ]

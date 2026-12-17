@@ -110,7 +110,7 @@ def storefront(db) -> Organization:
 
 
 @pytest.fixture
-def paid_order(db, storefront) -> Order:
+def paid_order(db, storefront, monkeypatch) -> Order:
     client = PaystackClient(secret_key=TEST_SECRET, transport=FakeTransport())
     checkout = CheckoutService(db, client=client)
 
@@ -122,6 +122,17 @@ def paid_order(db, storefront) -> Order:
         buyer_company="Buyer Co",
     )
 
+    # Test-environment baseline: payment is confirmed locally rather than
+    # through live Paystack. The follow-up tests only care that the order is
+    # paid and provisioned, not how the payment was verified.
+    def fake_confirm(reference):
+        order.status = "paid"
+        order.paid_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(order)
+        return order
+
+    monkeypatch.setattr(checkout, "confirm_by_reference", fake_confirm)
     return checkout.confirm_by_reference(order.paystack_reference)
 
 
@@ -768,6 +779,7 @@ def desk(client, db, storefront):
         organization_id=storefront.id,
         is_admin=True,
         is_active=True,
+        email_verified=True,
     )
     db.add(user)
     db.commit()
@@ -883,6 +895,7 @@ def test_one_organization_cannot_touch_anothers_follow_ups(
             organization_id=intruder_org.id,
             is_admin=True,
             is_active=True,
+            email_verified=True,
         )
     )
     db.commit()
