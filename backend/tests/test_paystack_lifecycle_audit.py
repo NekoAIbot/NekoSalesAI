@@ -8,6 +8,7 @@ Part B: End-to-End Lifecycle State Machine & Security (Verification, Webhooks, R
 import hmac
 import hashlib
 import json
+import os
 import pytest
 from datetime import datetime, timezone
 from fastapi.testclient import TestClient
@@ -28,6 +29,7 @@ from app.pricing.complexity import (
     price,
 )
 from app.pricing.quotes import QuoteService
+from tests.test_checkout import FakeTransport, TEST_SECRET
 
 
 @pytest.fixture
@@ -49,8 +51,17 @@ def storefront_org(db: Session) -> Organization:
 # PART A: REAL TEST-MODE GATEWAY INTEGRATION (LIVE CALLS TO API.PAYSTACK.CO)
 # ==============================================================================
 
-def test_real_paystack_test_mode_initialization():
+LIVE_PAYSTACK = os.environ.get("PAYSTACK_LIVE_TEST_KEY")
+live_paystack = pytest.mark.skipif(
+    not LIVE_PAYSTACK,
+    reason="Live Paystack test-mode calls are opt-in; set PAYSTACK_LIVE_TEST_KEY.",
+)
+
+
+@live_paystack
+def test_real_paystack_test_mode_initialization(monkeypatch):
     """Verify real HTTP communication with Paystack test API using configured sk_test_."""
+    monkeypatch.setattr(settings, "PAYSTACK_SECRET_KEY", LIVE_PAYSTACK, raising=False)
     assert settings.PAYSTACK_SECRET_KEY.startswith("sk_test_"), "Must use test secret key"
     client = PaystackClient()
     assert client.is_configured
@@ -73,8 +84,10 @@ def test_real_paystack_test_mode_initialization():
     print(f"\n[REAL GATEWAY EVIDENCE] Initialized live test transaction: {checkout.authorization_url}")
 
 
-def test_real_paystack_test_mode_verification_query():
+@live_paystack
+def test_real_paystack_test_mode_verification_query(monkeypatch):
     """Verify real HTTP verification call to Paystack test API for an initialized reference."""
+    monkeypatch.setattr(settings, "PAYSTACK_SECRET_KEY", LIVE_PAYSTACK, raising=False)
     client = PaystackClient()
     test_ref = f"neko_test_verif_{int(datetime.now().timestamp())}"
 
@@ -101,7 +114,9 @@ def test_real_paystack_test_mode_verification_query():
 # PART B: LIFECYCLE & SECURITY STATE MACHINE (VERIFICATION, WEBHOOKS, REPLAYS)
 # ==============================================================================
 
-def test_lifecycle_order_creation_with_authoritative_pricing(client: TestClient, db: Session, storefront_org: Organization):
+def test_lifecycle_order_creation_with_authoritative_pricing(
+    client: TestClient, db: Session, storefront_org: Organization, monkeypatch
+):
     """Confirm server-computed order creation with full add-on dimensions."""
     req_payload = {
         "product_type": "sales_agent",
@@ -110,6 +125,15 @@ def test_lifecycle_order_creation_with_authoritative_pricing(client: TestClient,
         "languages": ["en", "pid"],                   # Pidgin (+₦3.5k)
         "monthly_conversations": 1000                 # 1000 * ₦5 = ₦5,000
     }
+
+    # Order creation goes through the app's checkout service; use the
+    # deterministic transport so the audit never calls the live gateway.
+    monkeypatch.setattr(
+        "app.payments.checkout.PaystackClient",
+        lambda *a, **kw: PaystackClient(
+            secret_key=TEST_SECRET, transport=FakeTransport()
+        ),
+    )
 
     quote_res = client.post("/api/v1/pricing/quote", json=req_payload)
     assert quote_res.status_code == 200
@@ -139,7 +163,10 @@ def test_webhook_hmac_signature_validation(client: TestClient, db: Session, stor
     secret = settings.PAYSTACK_SECRET_KEY
     quote = QuoteService(db).issue(Requirement(product_type=PRODUCT_SALES_AGENT, monthly_conversations=500))
 
-    checkout = CheckoutService(db)
+    checkout = CheckoutService(
+        db,
+        client=PaystackClient(secret_key=TEST_SECRET, transport=FakeTransport()),
+    )
     order = checkout.create_order(
         organization_id=storefront_org.id,
         quote_reference=quote.reference,
@@ -189,7 +216,10 @@ def test_webhook_underpayment_and_currency_mismatch_rejected(client: TestClient,
     secret = settings.PAYSTACK_SECRET_KEY
     quote = QuoteService(db).issue(Requirement(product_type=PRODUCT_SALES_AGENT, monthly_conversations=500))
 
-    checkout = CheckoutService(db)
+    checkout = CheckoutService(
+        db,
+        client=PaystackClient(secret_key=TEST_SECRET, transport=FakeTransport()),
+    )
     order = checkout.create_order(
         organization_id=storefront_org.id,
         quote_reference=quote.reference,
@@ -223,7 +253,10 @@ def test_webhook_replay_and_idempotent_provisioning(client: TestClient, db: Sess
     secret = settings.PAYSTACK_SECRET_KEY
     quote = QuoteService(db).issue(Requirement(product_type=PRODUCT_SALES_AGENT, monthly_conversations=500))
 
-    checkout = CheckoutService(db)
+    checkout = CheckoutService(
+        db,
+        client=PaystackClient(secret_key=TEST_SECRET, transport=FakeTransport()),
+    )
     order = checkout.create_order(
         organization_id=storefront_org.id,
         quote_reference=quote.reference,

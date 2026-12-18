@@ -30,6 +30,7 @@ from app.models.workspace_profile import WorkspaceProfile
 from app.payments.checkout import CheckoutService
 from app.payments.delivery import DeliveryService
 from app.payments.paystack import Charge, PaystackClient, PaystackError
+from tests.test_checkout import FakeTransport, TEST_SECRET
 from app.payments.provisioning import ProvisioningService
 from app.pricing.complexity import (
     PRODUCT_SALES_AGENT,
@@ -56,7 +57,11 @@ def storefront_org(db: Session) -> Organization:
 @pytest.fixture
 def test_order(db: Session, storefront_org: Organization) -> Order:
     quote = QuoteService(db).issue(Requirement(product_type=PRODUCT_SALES_AGENT, monthly_conversations=500))
-    checkout = CheckoutService(db)
+    # Deterministic transport: the fixture must never reach the live gateway.
+    checkout = CheckoutService(
+        db,
+        client=PaystackClient(secret_key=TEST_SECRET, transport=FakeTransport()),
+    )
     order = checkout.create_order(
         organization_id=storefront_org.id,
         quote_reference=quote.reference,
@@ -164,9 +169,6 @@ def test_05_missing_browser_return_after_payment(db: Session, test_order: Order)
         currency=test_order.currency,
         status="success",
         paid=True,
-        channel="card",
-        customer_email=test_order.buyer_email,
-        paid_at=datetime.now(timezone.utc),
         raw={"status": "success", "reference": test_order.paystack_reference},
     )
 
@@ -197,9 +199,6 @@ def test_06_delayed_webhook_delivery(client: TestClient, db: Session, test_order
         currency=test_order.currency,
         status="success",
         paid=True,
-        channel="card",
-        customer_email=test_order.buyer_email,
-        paid_at=datetime.now(timezone.utc),
         raw={"status": "success", "reference": test_order.paystack_reference},
     )
 
@@ -259,9 +258,6 @@ def test_08_application_restart_while_order_remains_pending(db: Session, test_or
         currency=reloaded_order.currency,
         status="success",
         paid=True,
-        channel="card",
-        customer_email=reloaded_order.buyer_email,
-        paid_at=datetime.now(timezone.utc),
         raw={"status": "success"},
     )
     fake_client = MagicMock()
@@ -277,7 +273,9 @@ def test_08_application_restart_while_order_remains_pending(db: Session, test_or
 # ==============================================================================
 # 9. Customer Signs In Later and Retrieves Purchased Product
 # ==============================================================================
-def test_09_customer_signs_in_later_and_retrieves_purchased_product(client: TestClient, db: Session, test_order: Order):
+def test_09_customer_signs_in_later_and_retrieves_purchased_product(
+    client: TestClient, db: Session, test_order: Order, outbox
+):
     # Complete payment
     raw, sig = _make_signed_webhook_payload(test_order)
     client.post("/api/v1/checkout/webhook", content=raw, headers={"X-Paystack-Signature": sig})
@@ -289,14 +287,46 @@ def test_09_customer_signs_in_later_and_retrieves_purchased_product(client: Test
     user = db.query(User).filter(User.email == test_order.buyer_email).first()
     assert user is not None
 
+    # The provisioning flow issues a one-time code; the buyer must verify it
+    # before a session is issued, so complete that step here.
+    messages = [
+        message
+        for message in outbox.outbox
+        if message.to == user.email and "verification code" in message.body.lower()
+    ]
+    assert messages, "No activation email for the provisioned buyer"
+    import re
+
+    code = re.search(r"(\d{6})", messages[-1].body).group(1)
+    verification = client.post(
+        "/api/v1/auth/email-verification/verify",
+        json={"email": user.email, "code": code},
+    )
+    assert verification.status_code == 200, verification.text
+
     # Issue JWT token for customer
     from jose import jwt
     token = jwt.encode({"sub": str(user.id)}, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     headers = {"Authorization": f"Bearer {token}"}
 
+    # The activation email carries a one-time temporary password; complete
+    # the mandatory password change before the buyer can use the workspace.
+    import re as _re
+
+    temporary = _re.search(
+        r"Temporary password\s+(\S+)", messages[-1].body
+    )
+    assert temporary, "No temporary password in activation email"
+    changed = client.post(
+        "/api/v1/auth/force-change-password",
+        headers=headers,
+        json={"new_password": "RecoveredPass!2026"},
+    )
+    assert changed.status_code == 200, changed.text
+
     # Retrieve customer orders
     orders_res = client.get("/api/v1/checkout/orders", headers=headers)
-    assert orders_res.status_code == 200
+    assert orders_res.status_code == 200, orders_res.text
     orders_data = orders_res.json()
     assert len(orders_data) >= 1
     found = [o for o in orders_data if o["reference"] == test_order.paystack_reference]
@@ -321,6 +351,9 @@ def test_10_repeated_recovery_attempts_do_not_duplicate_provisioning(client: Tes
         full_name="Recovery User",
         organization_id=test_order.organization_id,
         password_hash="mock_hash",
+        email_verified=True,
+        is_active=True,
+        password_is_temp=False,
     )
     db.add(user)
     db.commit()
@@ -336,9 +369,6 @@ def test_10_repeated_recovery_attempts_do_not_duplicate_provisioning(client: Tes
         currency=test_order.currency,
         status="success",
         paid=True,
-        channel="card",
-        customer_email=test_order.buyer_email,
-        paid_at=datetime.now(timezone.utc),
         raw={"status": "success"},
     )
 
