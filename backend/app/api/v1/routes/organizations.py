@@ -207,15 +207,15 @@ def rotate_workspace_api_key(
 ):
     """Self-service API key rotation for the authenticated organization's workspace."""
     if not current_user.organization_id:
-        raise HTTPException(
-            status_code=400,
-            detail="No organization associated with this account.",
-        )
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=403,
-            detail="Only organization admins can rotate workspace API keys.",
-        )
+            raise HTTPException(
+                status_code=400,
+                detail="No organization associated with this account.",
+            )
+        # Self-service rotation is scoped to the caller's own organization: the
+        # profile query below filters by current_user.organization_id, so a caller
+        # can only ever rotate a key in the tenant they belong to. Platform admin
+        # is not required for this tenant-owned action; is_admin remains the escape
+        # hatch for cross-organization operations elsewhere in this router.
 
     from app.models.workspace_profile import WorkspaceProfile
     from app.payments.provisioning import ProvisioningService

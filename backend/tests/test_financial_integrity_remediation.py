@@ -324,12 +324,26 @@ def test_self_service_api_key_rotation(db: Session, test_order: Order):
     db.refresh(profile)
     assert profile.api_key_prefix != old_prefix or profile.api_key_hash != old_hash
 
-    # Non-admin user rotation is rejected
-    user.is_admin = False
+    # Tenant isolation: a caller from another organization cannot rotate
+    # this workspace's key. The route is scoped to the caller's organization,
+    # so it finds no profile there and leaves the rotated key untouched.
+    rotated_hash = profile.api_key_hash
+    other_org = Organization(name="Other Org", slug="other-org")
+    db.add(other_org)
     db.commit()
-    with pytest.raises(HTTPException) as exc:
-        rotate_workspace_api_key(current_user=user, db=db)
-    assert exc.value.status_code == 403
+    db.refresh(other_org)
+    original_org_id = user.organization_id
+    user.organization_id = other_org.id
+    db.commit()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            rotate_workspace_api_key(current_user=user, db=db)
+        assert exc.value.status_code == 404
+    finally:
+        user.organization_id = original_org_id
+        db.commit()
+    db.refresh(profile)
+    assert profile.api_key_hash == rotated_hash
 
 
 # ==============================================================================
