@@ -34,6 +34,11 @@ settings.TESTING = True
 # to SMTP or post to the internet, regardless of the developer's .env.
 settings.MAIL_BACKEND = "memory"
 
+# A deterministic test-mode Paystack key so API routes that construct the
+# default client can validate credentials. Tests that switch payments off
+# override this with monkeypatch (the no_paystack_key fixture). No real key.
+settings.PAYSTACK_SECRET_KEY = "sk_test_ci"
+
 
 @pytest.fixture
 def db_engine():
