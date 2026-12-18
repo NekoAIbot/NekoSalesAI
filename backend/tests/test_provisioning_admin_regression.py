@@ -19,6 +19,8 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 
+import app.api.v1.routes.checkout as checkout_route
+
 import pytest
 from sqlalchemy import select
 
@@ -28,15 +30,20 @@ from app.models.email_verification_code import EmailVerificationCode
 from app.models.order import ORDER_PAID
 from app.models.organization import Organization
 from app.models.user import User
+from app.followups.service import FollowUpService
+from app.models.conversation import Conversation
 from app.models.workspace_profile import PROVISION_READY, WorkspaceProfile
+from app.mira.entitlements import for_organization
 from app.payments.checkout import CheckoutService
 from app.payments.paystack import PaystackClient
 from app.payments.provisioning import ProvisioningService
 from app.pricing.complexity import CHANNEL_WEB, PRODUCT_SALES_AGENT, Requirement
+from app.pricing.quotes import QuoteService
 from app.repositories.user_repository import UserRepository
 from app.products.config import ROLE_SALES_AGENT, ROLE_SUPPORT_AGENT
 from tests.test_checkout import (
     BOTH_PRODUCTS_BUILD,
+    SALES_BUILD,
     SUPPORT_BUILD,
     TEST_SECRET,
     FakeTransport,
@@ -654,6 +661,31 @@ def test_repeated_provisioning_is_idempotent_and_renewal_reuses_workspace(
         [m for m in outbox.outbox if "Email verification code" in m.body]
     ) == activation_count
 
+    # Ownership: the order stays on the seller/storefront org; the buyer
+    # workspace is separate. Renewals and support additions must not move the
+    # order into the buyer tenant.
+    assert order.organization_id == storefront.id
+    assert profile.organization_id != storefront.id
+    assert renewal.organization_id == storefront.id
+    assert support.organization_id == storefront.id
+    assert profile.profile.organization_id == profile.organization_id
+
+    # Follow-ups are filed on the seller desk, never in the buyer workspace.
+    follow_ups = FollowUpService(db).schedule_for(profile.profile, renewal)
+    assert follow_ups
+    assert all(f.organization_id == storefront.id for f in follow_ups)
+    assert FollowUpService(db).due(profile.organization_id) == []
+
+    # Entitlements are visible to both sides of the order and hidden from a
+    # third tenant.
+    seller_ent = for_organization(db, storefront.id)
+    buyer_ent = for_organization(db, profile.organization_id)
+    assert seller_ent.has_sales and seller_ent.has_support
+    assert buyer_ent.has_sales and buyer_ent.has_support
+    third = _other_org(db, slug="third-tenant", name="Third Tenant")
+    third_ent = for_organization(db, third.id)
+    assert not third_ent.has_any_purchase
+
 
 def test_new_multi_agent_buyer_gets_one_activation_with_all_credentials(
     db, client, outbox, storefront
@@ -717,3 +749,172 @@ def test_new_multi_agent_buyer_gets_one_activation_with_all_credentials(
         )
     ).scalar_one()
     assert support_profile.status == PROVISION_READY
+
+
+def test_quote_checkout_for_buyer_uses_seller_org(
+    db, client, storefront, monkeypatch
+):
+    """A buyer re-purchasing through a quote must not move the order to their org."""
+    buyer_org = _other_org(db, slug="quote-buyer", name="Quote Buyer")
+    buyer_password = "QuoteBuyer!2026"
+    _make_user(
+        db,
+        "quote-buyer@example.com",
+        buyer_password,
+        is_admin=False,
+        organization_id=buyer_org.id,
+        name="Quote Buyer",
+    )
+
+    monkeypatch.setattr(settings, "PAYSTACK_SECRET_KEY", TEST_SECRET, raising=False)
+    monkeypatch.setattr(
+        checkout_route,
+        "CheckoutService",
+        lambda db: CheckoutService(
+            db,
+            client=PaystackClient(secret_key=TEST_SECRET, transport=FakeTransport()),
+        ),
+    )
+
+    quote = QuoteService(db).issue(SALES_BUILD, organization_id=storefront.id)
+    login = _login(client, "quote-buyer@example.com", buyer_password)
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    response = client.post(
+        "/api/v1/checkout/orders",
+        json={"quote_reference": quote.reference, "email": "quote-buyer@example.com"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+
+    order = CheckoutService(db).get_by_reference(response.json()["reference"])
+    assert order is not None
+    assert order.organization_id == storefront.id
+    assert order.organization_id != buyer_org.id
+
+    # Pay through the same fake transport the route used, then provision.
+    checkout = CheckoutService(
+        db,
+        client=PaystackClient(secret_key=TEST_SECRET, transport=FakeTransport()),
+    )
+    transport = FakeTransport()
+    transport.paid = True
+    transport.amount_override = order.amount_minor
+    order = checkout.confirm_by_reference(order.paystack_reference)
+    assert order is not None
+
+    result = ProvisioningService(db).provision(order)
+    assert result.profiles[0].organization_id != storefront.id
+    follow_ups = FollowUpService(db).schedule_for(
+        result.profiles[0].profile, order
+    )
+    assert follow_ups
+    assert all(f.organization_id == storefront.id for f in follow_ups)
+
+
+def test_quote_checkout_rejects_another_storefront_seller(db, client, storefront):
+    """A quote is spendable only by its storefront or its named buyer."""
+    quote = QuoteService(db).issue(SALES_BUILD, organization_id=storefront.id)
+    third_org = _other_org(db, slug="quote-other-seller", name="Quote Other Seller")
+    _make_user(
+        db,
+        "other-seller@example.com",
+        "OtherSeller!2026",
+        is_admin=True,
+        organization_id=third_org.id,
+        name="Other Seller",
+    )
+    login = _login(client, "other-seller@example.com", "OtherSeller!2026")
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    response = client.post(
+        "/api/v1/checkout/orders",
+        json={"quote_reference": quote.reference, "email": "someone-else@example.com"},
+        headers=headers,
+    )
+    assert response.status_code == 403, response.text
+
+
+def test_buyer_telegram_link_uses_buyer_email(db, client, outbox, storefront):
+    """The buyer is entitled to link Telegram from their own paid order."""
+    order, result, user, profile = _new_buyer(
+        db, storefront, "telegram-buyer@example.com"
+    )
+    _activate(client, outbox, order.buyer_email)
+
+    login = _login(client, order.buyer_email, result.temporary_password)
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    changed = client.post(
+        "/api/v1/auth/force-change-password",
+        json={"new_password": "TelegramBuyer!2026"},
+        headers=headers,
+    )
+    assert changed.status_code == 200, changed.text
+
+    login2 = _login(client, order.buyer_email, "TelegramBuyer!2026")
+    assert login2.status_code == 200, login2.text
+    headers = {"Authorization": f"Bearer {login2.json()['access_token']}"}
+
+    response = client.post("/api/v1/telegram/link-token", headers=headers)
+    assert response.status_code == 200, response.text
+    assert "link_token" in response.json()
+
+
+def test_order_visibility_for_seller_buyer_and_third_party(
+    db, client, outbox, storefront
+):
+    """The same order is visible to seller and buyer, and invisible to a third."""
+    order, result, user, profile = _new_buyer(
+        db, storefront, "visibility-buyer@example.com"
+    )
+    _activate(client, outbox, order.buyer_email)
+    login = _login(client, order.buyer_email, result.temporary_password)
+    assert login.status_code == 200, login.text
+    buyer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    changed = client.post(
+        "/api/v1/auth/force-change-password",
+        json={"new_password": "VisibilityBuyer!2026"},
+        headers=buyer_headers,
+    )
+    assert changed.status_code == 200, changed.text
+    buyer_login = _login(client, order.buyer_email, "VisibilityBuyer!2026")
+    assert buyer_login.status_code == 200, buyer_login.text
+    buyer_headers = {"Authorization": f"Bearer {buyer_login.json()['access_token']}"}
+
+    seller = _make_user(
+        db,
+        "seller-visibility@example.com",
+        "SellerVisibility!2026",
+        is_admin=True,
+        organization_id=storefront.id,
+        name="Seller",
+    )
+    seller_login = _login(client, "seller-visibility@example.com", "SellerVisibility!2026")
+    assert seller_login.status_code == 200, seller_login.text
+    seller_headers = {"Authorization": f"Bearer {seller_login.json()['access_token']}"}
+
+    third_org = _other_org(db, slug="visibility-third", name="Visibility Third")
+    _make_user(
+        db,
+        "third-visibility@example.com",
+        "ThirdVisibility!2026",
+        is_admin=False,
+        organization_id=third_org.id,
+        name="Third",
+    )
+    third_login = _login(client, "third-visibility@example.com", "ThirdVisibility!2026")
+    assert third_login.status_code == 200, third_login.text
+    third_headers = {"Authorization": f"Bearer {third_login.json()['access_token']}"}
+
+    seller_orders = client.get("/api/v1/checkout/orders", headers=seller_headers).json()
+    buyer_orders = client.get("/api/v1/checkout/orders", headers=buyer_headers).json()
+    third_orders = client.get("/api/v1/checkout/orders", headers=third_headers).json()
+
+    assert any(o["reference"] == order.paystack_reference for o in seller_orders)
+    assert any(o["reference"] == order.paystack_reference for o in buyer_orders)
+    assert all(
+        o["reference"] != order.paystack_reference for o in third_orders
+    )
