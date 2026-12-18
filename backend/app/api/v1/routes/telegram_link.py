@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import DateTime, ForeignKey, Integer, String, select
+from sqlalchemy import DateTime, ForeignKey, Integer, String, or_, select
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.orm import Session
 
@@ -40,9 +40,15 @@ class TelegramLinkToken(BaseModel):
 def create_link_token(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not current_user.organization_id:
         raise HTTPException(status_code=400, detail="This account has no organization.")
+    # A seller may use an order in their org; a buyer may use an order where
+    # their email is the buyer. Order.organization_id remains the seller org,
+    # so the buyer leg must match the buyer email instead.
     has_purchase = db.execute(
         select(Order.id).where(
-            Order.organization_id == current_user.organization_id,
+            or_(
+                Order.organization_id == current_user.organization_id,
+                Order.buyer_email == current_user.email,
+            ),
             Order.status == ORDER_PAID,
         ).limit(1)
     ).scalar() is not None

@@ -22,6 +22,7 @@ from app.dependencies.database import get_db
 from app.models.user import User
 from app.followups.service import FollowUpService
 from app.models.order import Order
+from app.models.quote import Quote
 from app.payments import (
     PaymentsNotConfigured,
     PaystackClient,
@@ -57,6 +58,14 @@ def _storefront_org_id(db: Session) -> int:
         )
 
     return org.id
+
+
+def _quote_organization_id(db: Session, reference: str) -> int | None:
+    """Return the storefront org that issued a quote, if any."""
+    quote = db.execute(
+        select(Quote).where(Quote.reference == reference)
+    ).scalars().first()
+    return quote.organization_id if quote is not None else None
 
 
 def _load_order(reference: str, db: Session) -> Order:
@@ -238,6 +247,27 @@ def create_order(
         if current_user and current_user.organization_id
         else _storefront_org_id(db)
     )
+
+    # A quote carries the seller/storefront org that issued it. When a buyer
+    # re-purchases through a quote, that org must be the order's seller org;
+    # the buyer's own org is the workspace, not the seller. This keeps order
+    # visibility, entitlements and follow-ups on the seller side.
+    if payload.quote_reference:
+        quote_org_id = _quote_organization_id(db, payload.quote_reference)
+        if quote_org_id is not None:
+            # Only the issuing storefront or the named buyer may use the
+            # quote. A seller from another tenant must not be able to spend
+            # another storefront's quote reference.
+            if (
+                current_user is not None
+                and current_user.organization_id != quote_org_id
+                and current_user.email != payload.email
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="This quote belongs to another storefront.",
+                )
+            target_org_id = quote_org_id
 
     try:
         order = service.create_order(

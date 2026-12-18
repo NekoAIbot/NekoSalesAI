@@ -10,10 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.order import ORDER_PAID, Order
+from app.models.user import User
+from app.pricing.quotes import QuoteService, requirement_from_json
 from app.products.config import ROLE_SALES_AGENT, ROLE_SUPPORT_AGENT
 
 
@@ -40,17 +42,44 @@ class Entitlements:
 
 
 def for_organization(db: Session, organization_id: int) -> Entitlements:
+    # Count orders where this org is the seller (Order.organization_id) or the
+    # buyer workspace (Order.buyer_email belongs to a User in this org). The
+    # buyer relationship comes from the existing buyer-user link, never from
+    # an order field that provisioning used to overwrite.
+    buyer_order_ids = (
+        select(Order.id)
+        .join(User, User.email == Order.buyer_email)
+        .where(User.organization_id == organization_id, Order.status == ORDER_PAID)
+    )
     orders = list(
         db.execute(
             select(Order)
             .where(
-                Order.organization_id == organization_id,
                 Order.status == ORDER_PAID,
+                or_(
+                    Order.organization_id == organization_id,
+                    Order.id.in_(buyer_order_ids),
+                ),
             )
         ).scalars().all()
     )
 
-    plans = {o.plan_code for o in orders if o.plan_code}
+    plans = set()
+    for order in orders:
+        if not order.plan_code:
+            continue
+        if order.plan_code.startswith("quote_"):
+            # Quote-backed orders store the quote reference, not a catalog
+            # product. Expand the stored requirement so entitlements match
+            # catalog-plan purchases exactly.
+            quote = QuoteService(db).get(order.plan_code[len("quote_"):])
+            if quote is not None:
+                try:
+                    plans.update(requirement_from_json(quote.requirement_json).products)
+                except Exception:
+                    pass
+        else:
+            plans.add(order.plan_code)
 
     has_workforce = "workforce_agent" in plans or "workforce" in plans
     has_sales = has_workforce or "sales_agent" in plans or "sales" in plans

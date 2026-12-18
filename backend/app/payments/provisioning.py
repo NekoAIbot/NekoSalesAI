@@ -272,6 +272,11 @@ class ProvisioningService:
         A renewal — the same buyer buying the same role again — reuses the
         existing profile (same widget token, same API key) and re-points it
         at the new order so delivery can find it by order_id.
+
+        Ownership: order.organization_id is the seller/storefront org and is
+        immutable for this operation. The buyer workspace is ``org``, resolved
+        from the buyer email, and is never written back into
+        order.organization_id.
         """
         if not order.is_paid:
             raise ValueError(
@@ -321,8 +326,6 @@ class ProvisioningService:
                 profile.plan_code = order.plan_code
                 profile.status = PROVISION_READY
                 renewed.append(ProvisionedAgent(profile=profile))
-            if order.organization_id != org.id:
-                order.organization_id = org.id
             self.db.commit()
             return ProvisioningResult(created=True, profiles=tuple(renewed))
 
@@ -415,8 +418,8 @@ class ProvisioningService:
 
         for agent_role in roles_to_create:
             org = self._get_or_create_org(order)
-            if order.organization_id != org.id:
-                order.organization_id = org.id
+            # order.organization_id is the seller/storefront org and must stay
+            # that way; org is the buyer workspace created/reused below.
             agent_name = self._agent_name(agent_role)
 
             profile = WorkspaceProfile(
