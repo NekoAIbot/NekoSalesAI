@@ -97,3 +97,47 @@ the sales/follow-up suite runs 70 passed together.
   is set; they are not part of the pinned CI result.
 - `main` remains at `ac78c87`. Stage C is not merged, so M1 remains blocked
   until M0.1 acceptance by the owner.
+
+## 6. Stage C completion record — 2026-12-18
+
+Evidence gathered after the resumed session. Unless stated otherwise, commands
+ran in the `stage-c/seller-ownership` worktree at `395b5c5`.
+
+- Targeted set (15 files: the seven regressions, sales/follow-ups, provisioning
+  regression, support agent, widget, rephrase, SPA/email verification, both
+  frontend baseline files, both offline payment audits, recovery):
+  **273 collected, 271 passed, 2 skipped** (opt-in live Paystack probes),
+  0 failed, roughly 7 minutes.
+- The seven named regressions pass individually: 7/7.
+- Seller/buyer ownership is covered by `test_provisioning_admin_regression.py`
+  and `test_support_agent.py`, including the unknown-plan refusal and the
+  renewal-retargeting case; both pass.
+- Credential activation: `test_email_verification.py` and
+  `test_auth_settings.py` pass (15 tests). Code review confirms a 15-minute code
+  expiry, an atomic attempt claim and a single-use consume, and a login gate
+  that rejects `EMAIL_UNVERIFIED`; TOTP has a separate path. Live mail delivery
+  is not exercised (tests use the memory transport).
+- Pinned CI: run `50248441593` for `82b85c4` (full suite, Python 3.11.11)
+  **success**; run `50249267239` for `395b5c5` (docs-only) **success**.
+  Run `50247120979` for `c23380c` failed on the clock-sentinel assertion
+  (`0 == 1`); the cause was the `0.0` sentinel in `poller.py`, fixed in
+  `82b85c4` by using `None` for "never checked".
+- `render.yaml`/live drift is confirmed and documented, not changed: the live
+  service is `ENVIRONMENT=staging` with external Supabase PostgreSQL, while
+  `render.yaml` declares `ENVIRONMENT=production` and
+  `DATABASE_URL=sqlite:///./nekosales.db`, and `healthCheckPath: /` serves the
+  static SPA without a database check. A blueprint sync would overwrite the
+  live Supabase URL with ephemeral SQLite, so it is left for an owner decision.
+- Primary-branch divergence, preserved and not merged:
+  `feat/organic-onboarding-email-verification` at `debaac4` is not a descendant
+  of `ac78c87`, `fd3c942` or `b948a11`, and `280123f` is not on `main`. Its
+  working tree has 9 modified files and 5 untracked reports; its frontend node
+  suite passes 6/6, but 6 backend frontend-baseline assertions fail there
+  because `/` and `/v2/...` return the SPA shell instead of the expected pages,
+  while the same assertions pass on stage-c. That WIP is therefore not
+  mergeable as-is: the route divergence and the missing security backports must
+  be resolved by an explicit owner decision.
+- No `token_version`/session-generation mechanism exists in the tree. The
+  existing-privileged-account remediation remains plan-only
+  (`ee35ae2`); no demotion, credential reset, token invalidation or deployment
+  was performed.
