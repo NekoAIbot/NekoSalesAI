@@ -151,7 +151,10 @@ class TelegramPoller:
         self._service_factory = service_factory
         self._followup_runner = followup_runner or run_due
         self._followup_interval = followup_interval_seconds
-        self._last_followup_check: float = 0.0
+        # None means "never checked", so the first cycle always runs. Using
+        # 0.0 as the sentinel made the first run depend on the monotonic clock
+        # being larger than the interval.
+        self._last_followup_check: float | None = None
 
         # Where a post-payment message goes out. Injectable for the same reason
         # ``fetch`` is: delivering a paid order is the most consequential thing
@@ -328,6 +331,7 @@ class TelegramPoller:
         if (
             not force
             and self._followup_interval > 0
+            and self._last_followup_check is not None
             and (current_time - self._last_followup_check < self._followup_interval)
         ):
             return RunReport()
