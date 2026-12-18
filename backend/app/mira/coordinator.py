@@ -125,8 +125,9 @@ def _help_for(db: Session, organization_id: int) -> str:
     ent = for_organization(db, organization_id)
     lines = [
         "i'm zuri, your nera business manager. ask me how today or this week "
-        "went, ask for an overview, or tell me a business fact to remember. "
-        "i report verified numbers only — no guesses."
+        "went — orders, revenue and conversations — ask for an overview, or "
+        "tell me a business fact to remember. i report verified numbers only "
+        "— no guesses."
     ]
     if ent.has_sales:
         lines.append("sales: i watch your paid orders and can coordinate follow-ups noted for ada.")

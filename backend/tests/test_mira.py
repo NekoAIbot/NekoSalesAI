@@ -30,7 +30,14 @@ def test_daily_report_uses_paid_orders_and_real_conversation_count(db, organizat
     from app.models.conversation import Conversation
 
     now = datetime(2026, 10, 30, 10, 0, tzinfo=timezone.utc)
-    db.add(Conversation(organization_id=organization.id, public_token="owner-convo", stage="greeting"))
+    db.add(
+        Conversation(
+            organization_id=organization.id,
+            public_token="owner-convo",
+            stage="greeting",
+            created_at=now,
+        )
+    )
     order = Order(
         organization_id=organization.id, paystack_reference="paid-test", plan_code="x", plan_name="X",
         billing_period="monthly", amount_minor=150000, currency="NGN", buyer_email="buyer@example.com",
