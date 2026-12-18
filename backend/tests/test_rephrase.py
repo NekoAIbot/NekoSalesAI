@@ -455,14 +455,17 @@ def test_what_is_stored_is_what_the_buyer_read(db, storefront):
     every later dispute about what Nera said would be unanswerable — and the
     approval queue a human reviews would be showing them the wrong words.
     """
-    transport = ReweavingTransport("Tell me", "Talk me through")
+    transport = ReweavingTransport("separately", "apart")
     service = conversation_service(db, transport)
 
     conversation = service.start(storefront.id)
-    message = service.handle_visitor_message(conversation, "hello there")
+    # A greeting is canonical copy and is not reworded; the assertion must be
+    # on a composed reply so the rephrasing path is what is being proven.
+    service.handle_visitor_message(conversation, "hello there")
+    message = service.handle_visitor_message(conversation, "what can you do?")
 
-    assert transport.calls == 1
-    assert "Talk me through" in message.body
+    assert transport.calls >= 1
+    assert "apart" in message.body
 
     from app.models.conversation import Message
 

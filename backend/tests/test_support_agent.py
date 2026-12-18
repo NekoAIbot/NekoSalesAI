@@ -416,10 +416,31 @@ def test_the_roles_are_read_from_the_requirement_not_the_summary_column(db):
 
 
 def test_a_catalog_plan_provisions_the_sales_agent(db):
-    """The storefront's three tiers all sell the sales agent."""
-    order = _fake_order("starter_monthly")
+    """A catalog order names the catalog role; a quote names its products.
+
+    The catalog is dynamic-only in the current build, so the catalog path is
+    exercised through the plan lookup and the quote path through a real quote.
+    """
+    from app.pricing.complexity import CHANNEL_WEB, PRODUCT_SALES_AGENT, Requirement
+
+    quote = QuoteService(db).issue(
+        Requirement(
+            product_type=PRODUCT_SALES_AGENT,
+            channels=(CHANNEL_WEB,),
+            monthly_conversations=500,
+        )
+    )
+    order = _order_with_plan_code(f"quote_{quote.reference}", "neko_test_reference")
 
     assert ProvisioningService(db)._roles_for_order(order) == (ROLE_SALES_AGENT,)
+
+
+def test_an_unknown_catalog_plan_refuses_to_provision(db):
+    """A code that is neither a quote nor a catalog plan is not a guess."""
+    order = _order_with_plan_code("retired_tier", "neko_test_reference")
+
+    with pytest.raises(ProvisioningError):
+        ProvisioningService(db)._roles_for_order(order)
 
 
 def test_a_missing_quote_refuses_to_provision_rather_than_guessing(db):
@@ -474,3 +495,13 @@ class _FakeOrder:
 
 def _fake_order(plan_code: str) -> _FakeOrder:
     return _FakeOrder(plan_code)
+
+
+def _order_with_plan_code(plan_code: str, reference: str) -> _FakeOrder:
+    """A catalog order carries no quote: it names the catalog plan."""
+    order = _FakeOrder(plan_code)
+    order.paystack_reference = reference
+    order.plan_name = "Catalog plan"
+    order.plan_code = plan_code
+    order.quote_reference = None
+    return order

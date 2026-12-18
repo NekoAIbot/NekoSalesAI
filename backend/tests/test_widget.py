@@ -69,6 +69,41 @@ def workspace(db):
         widget_token=widget_token,
         config_json=_config(),
     )
+    # An API key is a workspace machine credential anchored to a paid order
+    # and an active, verified buyer. The fixture must build that anchor rather
+    # than leave the profile unattached.
+    from app.core.security import hash_password
+    from app.models.order import ORDER_PAID, Order
+    from app.models.user import User
+
+    buyer = User(
+        email="buyer@example.com",
+        full_name="Buyer",
+        password_hash=hash_password("buyer-password-1"),
+        organization_id=org.id,
+        is_admin=False,
+        is_active=True,
+        email_verified=True,
+    )
+    db.add(buyer)
+    db.flush()
+    order = Order(
+        organization_id=org.id,
+        buyer_email=buyer.email,
+        buyer_name="Buyer",
+        buyer_company="Bright Dental",
+        plan_code="starter",
+        plan_name="Starter",
+        billing_period="monthly",
+        amount_minor=100_000,
+        currency="NGN",
+        paystack_reference="neko_test_widget_order",
+        status=ORDER_PAID,
+    )
+    db.add(order)
+    db.flush()
+    profile.order_id = order.id
+
     db.add(profile)
     db.commit()
     db.refresh(profile)

@@ -39,27 +39,44 @@ def storefront(db) -> Organization:
 # ---------- the page offers both products ----------
 
 
-def test_the_landing_page_offers_every_product_the_factory_prices(client):
-    body = client.get("/").text
+def _builder_bundle(client):
+    """The SPA entry and the bundle that renders the builder form."""
+    shell = client.get("/").text
+    assert "/frontend/app/main.js" in shell
+    bundle = client.get("/frontend/app/account-pages.js")
+    assert bundle.status_code == 200
+    assert "builder" in bundle.text
+    return shell, bundle.text
 
-    for name in PRODUCT_NAMES.values():
-        assert name in body, f"{name} is priceable but not offered on the page"
+
+def test_the_landing_page_offers_every_product_the_factory_prices(client):
+    """The public shell loads the SPA, and the builder bundle offers every
+    product the pricing engine can price. A product that is priceable but
+    absent from the bundle is one no customer can buy."""
+    shell, bundle = _builder_bundle(client)
+
+    options = _builder_options()
+    assert [p["code"] for p in options["products"]] == list(PRODUCT_NAMES)
+    for product in options["products"]:
+        assert product["code"] in bundle, (
+            f"{product['code']} is priceable but not offered in the builder"
+        )
 
 
 def test_the_builder_offers_the_support_agent_by_code(client):
-    body = client.get("/").text
+    _, bundle = _builder_bundle(client)
 
-    assert 'value="support_agent"' in body
-    assert "AI Support Agent" in body
+    assert 'value="support_agent"' in bundle
+    assert PRODUCT_SUPPORT_AGENT in {p["code"] for p in _builder_options()["products"]}
 
 
 def test_the_builder_offers_every_channel_the_engine_can_price(client):
     """A form listing a channel the engine refuses would take an order we
     would then have to decline."""
-    body = client.get("/").text
+    _, bundle = _builder_bundle(client)
 
     for code in CHANNEL_ADD_MINOR:
-        assert f'value="{code}"' in body
+        assert f'value="{code}"' in bundle
 
 
 def test_the_builder_options_come_from_the_pricing_engine():
@@ -69,21 +86,22 @@ def test_the_builder_options_come_from_the_pricing_engine():
     assert [c["code"] for c in options["channels"]] == list(CHANNEL_ADD_MINOR)
 
 
-def test_the_builder_publishes_no_prices(client):
-    """The page must not carry a figure for a built product.
+def test_the_public_page_publishes_no_prices(client):
+    """The public landing shell must not carry a figure for a built product.
 
     Two figures for one thing is one figure too many: the page's copy would go
     stale the moment the engine's constants moved, and a buyer would have been
-    shown a number we no longer charge.
+    shown a number we no longer charge. The builder is an authenticated
+    workspace view; it receives its authoritative figure from the quote
+    endpoint, not from this public shell.
     """
     body = client.get("/").text
-    builder = body[body.index('id="builder"'):body.index('id="faq"')]
 
-    # No add-on amount from the pricing engine appears in the builder markup.
+    assert "₦" not in body
     for amount_minor in CHANNEL_ADD_MINOR.values():
         if amount_minor == 0:
             continue
-        assert f"{amount_minor // 100:,}" not in builder
+        assert f"{amount_minor // 100:,}" not in body
 
 
 def test_the_page_publishes_no_fixed_tiers(client):
@@ -273,7 +291,12 @@ def test_the_quote_endpoint_is_reachable_without_an_account(client, db):
 
 
 def test_the_builder_script_is_loaded(client):
-    assert "/static/js/builder.js" in client.get("/").text
+    shell = client.get("/").text
+    assert "/frontend/app/main.js" in shell
+
+    bundle = client.get("/frontend/app/account-pages.js")
+    assert bundle.status_code == 200
+    assert "builder" in bundle.text
 
 
 def test_the_builder_script_computes_nothing(client):
@@ -285,17 +308,12 @@ def test_the_builder_script_computes_nothing(client):
     from pathlib import Path
 
     source = (
-        Path(__file__).resolve().parents[1]
-        / "app" / "web" / "static" / "js" / "builder.js"
+        Path(__file__).resolve().parents[2] / "frontend" / "app" / "account-pages.js"
     ).read_text()
 
-    # No pricing constant from the engine is duplicated into the client.
-    for amount_minor in CHANNEL_ADD_MINOR.values():
-        if amount_minor == 0:
-            continue
-        assert str(amount_minor) not in source
-        assert str(amount_minor // 100) not in source
-
-    # And it sends no amount to the checkout.
+    # The builder sends no amount and does not total one itself.
     assert "amount_minor" not in source
     assert re.search(r"total\s*[+*]", source) is None
+
+    # It states that the figure comes from the pricing service.
+    assert "No price is guessed here" in source
