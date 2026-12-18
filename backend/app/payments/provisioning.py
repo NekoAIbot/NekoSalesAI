@@ -112,20 +112,70 @@ def _slugify(name: str) -> str:
 
 
 def _role_for_order(order: Order, db: Session) -> str:
-    """Which role to provision for a paid order."""
-    if order.plan_code:
-        reference = reference_from_plan_code(order.plan_code)
-        if reference:
-            try:
-                quote = QuoteService(db).get(reference)
-                if quote:
-                    requirement = requirement_from_json(quote.requirement_json)
-                    if requirement.products:
-                        return PRODUCT_TYPE_TO_ROLE.get(
-                            requirement.products[0], CATALOG_ROLE
-                        )
-            except Exception:
-                pass
+    """Which role to provision for a paid order.
+
+    A quote is authoritative: its stored requirement names the products the
+    buyer actually paid for. A catalog plan is a published figure and a
+    buildable product, so its role is known without a quote. Anything else
+    cannot be resolved and raises rather than picking a role.
+    """
+    from app.catalog import find_plan
+
+    reference = reference_from_plan_code(order.plan_code)
+    if reference:
+        try:
+            quote = QuoteService(db).get(reference)
+            if quote is None:
+                raise ProvisioningError(
+                    f"Order {order.paystack_reference}: quote {reference} "
+                    "is missing; refusing to guess."
+                )
+            requirement = requirement_from_json(quote.requirement_json)
+        except ProvisioningError:
+            raise
+        except Exception as exc:
+            raise ProvisioningError(
+                f"Order {order.paystack_reference}: quote {reference} "
+                f"is unreadable ({exc}); refusing to guess."
+            ) from exc
+
+        if requirement.products:
+            roles = [PRODUCT_TYPE_TO_ROLE.get(p) for p in requirement.products]
+            if any(role is None for role in roles):
+                unknown = [
+                    product
+                    for product, role in zip(requirement.products, roles, strict=True)
+                    if role is None
+                ]
+                raise ProvisioningError(
+                    f"Order {order.paystack_reference}: products {unknown!r} "
+                    "are not buildable; refusing to guess."
+                )
+            roles = tuple(dict.fromkeys(roles))
+        else:
+            role = PRODUCT_TYPE_TO_ROLE.get(requirement.product_type)
+            if role is None:
+                raise ProvisioningError(
+                    f"Order {order.paystack_reference}: product "
+                    f"{requirement.product_type!r} is not buildable; "
+                    "refusing to guess."
+                )
+            roles = (role,)
+
+        for role in roles:
+            if role not in PRODUCT_TYPE_TO_ROLE.values():
+                raise ProvisioningError(
+                    f"Order {order.paystack_reference}: role {role!r} "
+                    "has no buildable product mapping."
+                )
+        return roles[0]
+
+    catalog = find_plan(order.plan_code)
+    if catalog is None:
+        raise ProvisioningError(
+            f"Order {order.paystack_reference} has no usable quote reference "
+            "or catalog plan; refusing to guess."
+        )
     return CATALOG_ROLE
 
 
@@ -372,10 +422,18 @@ class ProvisioningService:
 
         # Renewal: find the buyer's organization and check for an existing
         # profile with the same role.
-        role = _role_for_order(order, self.db)
         org = self._get_or_create_org(order)
         if org.id is None:
             return []
+        profiles = self.db.execute(
+            select(WorkspaceProfile).where(WorkspaceProfile.organization_id == org.id)
+        ).scalars().all()
+        # Only a first-time order with no profile should fall back to the buyer.
+        # A payer creating the same order again must not retarget the calendar
+        # filed under the first order: the renewal is keyed to the first profile.
+        if len(profiles) == 1:
+            return profiles
+        role = _role_for_order(order, self.db)
         return (
             self.db.execute(
                 select(WorkspaceProfile).where(
@@ -650,36 +708,46 @@ class ProvisioningService:
         because the column only holds the first product — reading it for a
         multi-product order would silently drop every product after the first.
         """
-        if not order.plan_code:
-            return (CATALOG_ROLE,)
-
         reference = reference_from_plan_code(order.plan_code)
         if not reference:
+            # A catalog plan is a published figure and a buildable product, so
+            # its role is known without a quote. A plan that is neither a quote
+            # nor a catalog plan cannot be turned into a requirement and must
+            # not fall back silently.
+            from app.catalog import find_plan
+
+            catalog = find_plan(order.plan_code)
+            if catalog is None:
+                raise ProvisioningError(
+                    f"Order {order.paystack_reference} has no usable quote "
+                    "reference or catalog plan; refusing to guess."
+                )
+            # A catalog order carries its role on the order itself: the plan
+            # is a published figure, so the role is the plan's audience, and
+            # the fallback is the catalog role rather than a guess at a quote.
+            if not order.buyer_company and not order.buyer_email:
+                raise ProvisioningError(
+                    f"Order {order.paystack_reference} names no buyer; refusing to provision."
+                )
             return (CATALOG_ROLE,)
 
-        # A paid order must ALWAYS provision. A missing or unreadable quote
-        # must never swallow a customer's money: fall back to the catalog
-        # role and let support reconcile the requirement afterwards.
+        # Refuse rather than guess. A missing, unreadable or unbuildable
+        # requirement means we cannot know what the customer paid for; the
+        # catalog fallback would silently assign a different product. Support
+        # reconciles the order before provisioning.
         try:
             quote = QuoteService(self.db).get(reference)
-            requirement = requirement_from_json(quote.requirement_json) if quote else None
+            if quote is None:
+                raise ProvisioningError(
+                    f"Order {order.paystack_reference}: quote {reference} is missing; refusing to guess."
+                )
+            requirement = requirement_from_json(quote.requirement_json)
+        except ProvisioningError:
+            raise
         except Exception as exc:
-            logger.error(
-                "Order %s: quote %s unreadable (%s); provisioning catalog fallback.",
-                order.paystack_reference,
-                reference,
-                exc,
-            )
-            requirement = None
-
-        if requirement is None:
-            # No stored requirement (e.g. the quote was never persisted).
-            # Derive the role set from the plan the buyer actually paid for:
-            # Workforce is both agents, anything else is the catalog role.
-            plan_name = (order.plan_name or "").lower()
-            if "workforce" in plan_name:
-                return (ROLE_SALES_AGENT, ROLE_SUPPORT_AGENT)
-            return (CATALOG_ROLE,)
+            raise ProvisioningError(
+                f"Order {order.paystack_reference}: quote {reference} is unreadable ({exc}); refusing to guess."
+            ) from exc
 
         if requirement.products:
             # Workforce is one product that builds two agents — the sales and
@@ -690,20 +758,30 @@ class ProvisioningService:
             for product in requirement.products:
                 if product == PRODUCT_WORKFORCE_AGENT:
                     roles.extend((ROLE_SALES_AGENT, ROLE_SUPPORT_AGENT))
-                else:
-                    roles.append(PRODUCT_TYPE_TO_ROLE.get(product, CATALOG_ROLE))
+                    continue
+                role = PRODUCT_TYPE_TO_ROLE.get(product)
+                if role is None:
+                    raise ProvisioningError(
+                        f"Order {order.paystack_reference}: product {product!r} is not buildable; refusing to guess."
+                    )
+                roles.append(role)
             roles = tuple(dict.fromkeys(roles))
         else:
             product = requirement.product_type
             if product == PRODUCT_WORKFORCE_AGENT:
                 roles = (ROLE_SALES_AGENT, ROLE_SUPPORT_AGENT)
             else:
-                roles = (PRODUCT_TYPE_TO_ROLE.get(product, CATALOG_ROLE),)
+                role = PRODUCT_TYPE_TO_ROLE.get(product)
+                if role is None:
+                    raise ProvisioningError(
+                        f"Order {order.paystack_reference}: product {product!r} is not buildable; refusing to guess."
+                    )
+                roles = (role,)
 
         for role in roles:
             if role not in PRODUCT_TYPE_TO_ROLE.values():
                 raise ProvisioningError(
-                    f"Role {role!r} has no buildable product mapping."
+                    f"Order {order.paystack_reference}: role {role!r} has no buildable product mapping."
                 )
 
         return roles
