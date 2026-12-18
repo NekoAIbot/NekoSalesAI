@@ -10,6 +10,7 @@ Verifies:
 7. Session invalidation upon missing, expired, or invalid token
 """
 
+import re
 import time
 import pytest
 from jose import jwt
@@ -22,7 +23,27 @@ from app.models.order import Order, ORDER_PAID
 from app.models.workspace_profile import WorkspaceProfile
 
 
-def test_fresh_customer_signup_to_dashboard_and_isolation(client, db):
+def _verify_registered(client, outbox, email):
+    """A registered buyer must verify the code sent to their mailbox."""
+    messages = [
+        message
+        for message in outbox.outbox
+        if message.to == email and "verification code" in message.body.lower()
+    ]
+    assert messages, (
+        f"No verification email for {email}; outbox="
+        f"{[(m.to, m.subject) for m in outbox.outbox]}"
+    )
+    match = re.search(r"(\d{6})", messages[-1].body)
+    assert match, f"No six-digit code in activation email for {email}"
+    response = client.post(
+        "/api/v1/auth/email-verification/verify",
+        json={"email": email, "code": match.group(1)},
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_fresh_customer_signup_to_dashboard_and_isolation(client, db, outbox):
     ts = int(time.time())
     email_a = f"fresh_customer_a_{ts}@audit.nera.ai"
     email_b = f"fresh_customer_b_{ts}@audit.nera.ai"
@@ -40,6 +61,7 @@ def test_fresh_customer_signup_to_dashboard_and_isolation(client, db):
     org_a_id = user_a_data["organization_id"]
     assert org_a_id is not None
     assert user_a_data["email"] == email_a
+    _verify_registered(client, outbox, email_a)
 
     # 2. Login Customer A
     login_a = client.post("/api/v1/auth/login", json={
@@ -90,6 +112,7 @@ def test_fresh_customer_signup_to_dashboard_and_isolation(client, db):
     user_b_data = reg_b.json()
     org_b_id = user_b_data["organization_id"]
     assert org_b_id != org_a_id
+    _verify_registered(client, outbox, email_b)
 
     login_b = client.post("/api/v1/auth/login", json={
         "email": email_b,

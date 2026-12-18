@@ -233,11 +233,25 @@ def dashboard(request: Request):
 
 
 @router.get("/verify-email", response_class=HTMLResponse)
-def verify_email(request: Request, db: Session = Depends(get_db)):
+def verify_email(request: Request):
+    """Serve the SPA shell; the client renders the verification page.
+
+    The legacy template is retained for older deployments but the public site
+    is the SPA, so the route must not shadow it with a second, stale markup
+    tree. The SPA reads the email from sessionStorage or the URL and posts the
+    code to the same verification endpoint.
+    """
+    from pathlib import Path
+
+    from fastapi.responses import FileResponse
+
+    index = Path(__file__).resolve().parents[3] / "frontend" / "app" / "index.html"
+    if index.is_file():
+        return FileResponse(index)
     return templates.TemplateResponse(
         request,
         "verify_email.html",
-        _build_context(request, db, {"page": "verify-email"}),
+        _build_context(request, None, {"page": "verify-email"}),
     )
 
 

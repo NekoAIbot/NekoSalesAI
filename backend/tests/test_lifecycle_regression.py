@@ -72,9 +72,24 @@ def storefront(db):
     return org
 
 
-def test_visitor_to_delivered_lifecycle_web(db, client, storefront):
+def test_visitor_to_delivered_lifecycle_web(
+    db, client, storefront, monkeypatch
+):
     """Visitor -> conversation -> discovery -> quote -> checkout -> payment ->
     verification -> provisioning -> delivery -> post-purchase usage."""
+    # The web flow creates its order through the application's checkout
+    # service. Inject the deterministic transport so the lifecycle test never
+    # reaches Paystack; the paid reconciliation below uses its own client.
+    from app.payments import PaystackClient
+    from tests.test_checkout import FakeTransport, TEST_SECRET
+
+    monkeypatch.setattr(
+        "app.payments.checkout.PaystackClient",
+        lambda *a, **kw: PaystackClient(
+            secret_key=TEST_SECRET, transport=FakeTransport()
+        ),
+    )
+
     surface = WebSurface(db, client)
     surface.open()
     assert surface.token
