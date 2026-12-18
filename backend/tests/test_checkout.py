@@ -432,42 +432,47 @@ def test_provisioning_creates_a_tenant_owner_for_the_buyer(db, client, outbox, p
     from app.core.security import verify_password
     assert verify_password(result.temporary_password, user.password_hash) is True
 
-    # The shared provisioning hook delivers one activation email with both the
-    # one-time code and the temporary password. The buyer cannot log in until
-    # the existing email-verification endpoint consumes the code.
-    activation = next(
+    # The shared provisioning hook delivers one single-use setup claim; no
+    # plaintext password or API key is emailed.
+    claims = [
         message
         for message in outbox.outbox
         if message.to == paid_order.buyer_email
-        and "Email verification code" in message.body
-    )
-    assert "Temporary password" in activation.body
-    code_match = re.search(r"Email verification code\s+(\d{6})", activation.body)
-    assert code_match
-    code = code_match.group(1)
+        and "complete your workspace setup" in (message.subject or "").lower()
+    ]
+    assert len(claims) == 1
+    assert "Temporary password" not in claims[0].body
+    token_match = re.search(r"[?&]token=([A-Za-z0-9_-]+)", claims[0].body)
+    assert token_match
+    token = token_match.group(1)
 
     denied = client.post(
         "/api/v1/auth/login",
-        json={"email": paid_order.buyer_email, "password": result.temporary_password},
+        json={"email": paid_order.buyer_email, "password": "AnyPassword!2026"},
     )
-    assert denied.status_code == 403
-    assert "Email verification required" in denied.json()["detail"]
+    assert denied.status_code == 401
+    assert "access_token" not in denied.json()
 
-    verified = client.post(
-        "/api/v1/auth/email-verification/verify",
-        json={"email": paid_order.buyer_email, "code": code},
+    completed = client.post(
+        "/api/v1/auth/complete-setup",
+        json={
+            "claim_token": token,
+            "email": paid_order.buyer_email,
+            "password": "BuyerCheckoutPass!2026",
+        },
     )
-    assert verified.status_code == 200, verified.text
+    assert completed.status_code == 200, completed.text
+    headers = {"Authorization": f"Bearer {completed.json()['access_token']}"}
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200, me.text
+    assert me.json()["password_is_temp"] is False
+    assert me.json()["is_admin"] is False
 
     login = client.post(
         "/api/v1/auth/login",
-        json={"email": paid_order.buyer_email, "password": result.temporary_password},
+        json={"email": paid_order.buyer_email, "password": "BuyerCheckoutPass!2026"},
     )
     assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-    me = client.get("/api/v1/auth/me", headers=headers)
-    assert me.status_code == 200, me.text
-    assert me.json()["password_is_temp"] is True
 
 
 

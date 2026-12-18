@@ -68,7 +68,7 @@ def test_greenfield_endpoints_return_200():
         assert resp.status_code == 200, f"/v2{route} returned {resp.status_code}"
         assert "text/html" in resp.headers.get("content-type", "")
 # The SPA shell carries the current title and the application root.
-        assert "<title>Nera." in resp.text
+        assert "<title>Nera" in resp.text
         assert 'id="app"' in resp.text
 
 

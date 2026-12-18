@@ -262,8 +262,10 @@ async def lifespan(app: FastAPI):
             "Set SECRET_KEY in .env before deploying."
         )
 
-    # Start independent background payment reconciler
-    if _reconciler_task is None:
+    # Start independent background payment reconciler. Tests drive
+    # reconciliation explicitly through the service/lease helpers, so the
+    # background thread is disabled there to avoid cross-test interference.
+    if not settings.TESTING and _reconciler_task is None:
         import asyncio
         _reconciler_stop = asyncio.Event()
         _reconciler_task = asyncio.create_task(

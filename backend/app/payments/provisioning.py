@@ -421,10 +421,6 @@ class ProvisioningService:
                 agents.append(ProvisionedAgent(profile=profile))
         if agents:
             self.db.commit()
-            # Setup claims replace the legacy activation email for new
-            # buyers; renewals have no claim and no temporary password.
-            if agents and not any(agent.claim_token for agent in agents):
-                self._send_activation_email(order, tuple(agents))
 
         if not agents:
             by_order = (
