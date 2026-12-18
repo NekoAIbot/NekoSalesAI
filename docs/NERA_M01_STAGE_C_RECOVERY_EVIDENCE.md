@@ -74,9 +74,15 @@ the sales/follow-up suite runs 70 passed together.
   provisioning, widget, rephrase, SPA and recovery tests.
 - Pinned workflow: `.github/workflows/m01-stage-c-full-suite.yml`,
   Python 3.11.11, Ubuntu 22.04, pinned action SHAs.
-- Remote CI run `50246048770` for commit `4dfe426c50ee611faabe3d0b3a02659fe6415d22`:
-  **success**, job `Full Test Suite (Python 3.11.11)`, 2026-12-18T07:11:29Z
-  to 07:16:21Z.
+- Remote CI run `50248441593` for commit `82b85c45f76971a36b2ed7f46ca1e19b83dfb96a`:
+  **success**, job `Full Test Suite (Python 3.11.11)`, 2026-12-18T07:28:56Z.
+- Run `50246048770` for `4dfe426c50ee611faabe3d0b3a02659fe6415d22` was also
+  **success** before the follow-up clock fix.
+- Run `50247120979` for the docs commit `c23380c` failed on
+  `test_throttling_prevents_repeated_runner_invocations` (`0 == 1`). The cause
+  was a `0.0` sentinel in `poller.py` that made the first run depend on
+  `time.monotonic()` exceeding the interval; fixed in `82b85c4` by using
+  `None` for "never checked". The full suite is green on that fix.
 - Earlier runs `50224859043` and `50227406212` failed on the stale live-key
   tests and the three pre-fix cases; they were superseded by `4dfe426`.
 
