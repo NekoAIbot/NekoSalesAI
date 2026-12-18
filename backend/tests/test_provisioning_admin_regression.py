@@ -27,6 +27,7 @@ from sqlalchemy import select
 from app.config.settings import settings
 from app.core.security import hash_password, verify_password
 from app.models.email_verification_code import EmailVerificationCode
+from app.models.credential_claim import CredentialClaim
 from app.models.order import ORDER_PAID
 from app.models.organization import Organization
 from app.models.user import User
@@ -160,11 +161,36 @@ def _activation_code(outbox, email):
     return match.group(1)
 
 
-def _activate(client, outbox, email):
-    code = _activation_code(outbox, email)
-    response = _verify(client, email, code)
+def _claim_message(outbox, email):
+    messages = [
+        message
+        for message in outbox.outbox
+        if message.to == email
+        and "complete your workspace setup" in (message.subject or "").lower()
+    ]
+    assert messages, f"No setup claim email found for {email}"
+    return messages[-1]
+
+
+def _claim_token(outbox, email):
+    match = re.search(r"[?&]token=([A-Za-z0-9_-]+)", _claim_message(outbox, email).body)
+    assert match, "No claim token in setup email"
+    return match.group(1)
+
+
+def _complete_setup(client, email, token, password="BuyerNewPass!2026"):
+    return client.post(
+        "/api/v1/auth/complete-setup",
+        json={"claim_token": token, "email": email, "password": password},
+    )
+
+
+def _activate(client, outbox, email, password="BuyerNewPass!2026"):
+    """Redeem the single-use setup link and return (headers, password)."""
+    token = _claim_token(outbox, email)
+    response = _complete_setup(client, email, token, password)
     assert response.status_code == 200, response.text
-    return code
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}, password
 
 
 def _other_org(db, slug="other-buyer", name="Other Buyer"):
@@ -215,56 +241,54 @@ def test_new_buyer_cannot_login_until_email_verified_and_can_activate(
     assert profile.status == PROVISION_READY
     assert profile.plan_code == order.plan_code
     assert profile.role == ROLE_SALES_AGENT
-    assert result.temporary_password
-    assert verify_password(result.temporary_password, user.password_hash) is True
+    # The credential-delivery gap is closed: a single-use setup link replaces
+    # the plaintext temporary password and code.
+    token = _claim_token(outbox, order.buyer_email)
+    assert token == result.claim_token
+    assert "Temporary password" not in _claim_message(outbox, order.buyer_email).body
 
-    # The credential-delivery gap is closed: one email carries both the
-    # one-time code and the temporary password.
-    activation = _activation_message(outbox, order.buyer_email)
-    assert result.temporary_password in activation.body
-    code = _activation_code(outbox, order.buyer_email)
+    # Unverified denial: the setup link, not a password, is the entitlement.
+    # A wrong password is rejected as unauthenticated and yields no token.
+    denied = _login(client, order.buyer_email, "AnyPassword!2026")
+    assert denied.status_code == 401
+    assert "access_token" not in denied.json()
 
-    # Unverified denial: a valid password is not a session.
-    denied = _login(client, order.buyer_email, result.temporary_password)
-    assert denied.status_code == 403
-    assert "Email verification required" in denied.json()["detail"]
-
-    # Invalid code rejected; the user stays unverified.
-    invalid = _verify(client, order.buyer_email, "abcdef")
+    # Invalid token rejected; the user stays unverified.
+    invalid = _complete_setup(client, order.buyer_email, "not-a-real-token")
     assert invalid.status_code == 400
-    assert invalid.json()["detail"] == "Invalid code."
     db.refresh(user)
     assert user.email_verified is False
 
-    # Legitimate activation through the existing endpoint.
-    activated = _verify(client, order.buyer_email, code)
-    assert activated.status_code == 200, activated.text
+    # Legitimate claim through the setup endpoint.
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="InitialPass!2026"
+    )
     db.refresh(user)
     assert user.email_verified is True
+    assert user.password_is_temp is False
+    assert verify_password(password, user.password_hash) is True
 
-    # Replay rejected: the code was consumed atomically.
-    replay = _verify(client, order.buyer_email, code)
+    # Replay rejected: the claim was consumed atomically.
+    replay = _complete_setup(client, order.buyer_email, token)
     assert replay.status_code == 400
 
-    # Now the temporary password works after verification, but the buyer
-    # must replace it before protected workspace operations.
-    login = _login(client, order.buyer_email, result.temporary_password)
-    assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     me = client.get("/api/v1/auth/me", headers=headers)
     assert me.status_code == 200, me.text
     assert me.json()["is_admin"] is False
-    assert me.json()["password_is_temp"] is True
+    assert me.json()["password_is_temp"] is False
 
     own_before = client.get(
         f"/api/v1/organizations/{profile.organization_id}", headers=headers
     )
-    assert own_before.status_code == 403, own_before.text
-    assert "Password change required" in own_before.json()["detail"]
+    assert own_before.status_code == 200, own_before.text
+    assert own_before.json()["id"] == profile.organization_id
 
     changed = client.post(
-        "/api/v1/auth/force-change-password",
-        json={"new_password": "BuyerNewPass!2026"},
+        "/api/v1/auth/change-password",
+        json={
+            "current_password": "InitialPass!2026",
+            "new_password": "BuyerNewPass!2026",
+        },
         headers=headers,
     )
     assert changed.status_code == 200, changed.text
@@ -274,6 +298,8 @@ def test_new_buyer_cannot_login_until_email_verified_and_can_activate(
     me_after = client.get("/api/v1/auth/me", headers=headers)
     assert me_after.status_code == 200, me_after.text
     assert me_after.json()["password_is_temp"] is False
+    login_after = _login(client, order.buyer_email, "BuyerNewPass!2026")
+    assert login_after.status_code == 200, login_after.text
 
     own = client.get(f"/api/v1/organizations/{profile.organization_id}", headers=headers)
     assert own.status_code == 200
@@ -299,20 +325,20 @@ def test_cross_tenant_read_update_delete_denied_for_new_buyer(
     order, result, user, profile = _new_buyer(
         db, storefront, "cross-buyer@example.com"
     )
-    _activate(client, outbox, order.buyer_email)
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="InitialCrossPass!2026"
+    )
     db.refresh(user)
     assert user.email_verified is True
-
-    login = _login(client, order.buyer_email, result.temporary_password)
-    assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-    me = client.get("/api/v1/auth/me", headers=headers)
-    assert me.status_code == 200, me.text
-    assert me.json()["password_is_temp"] is True
+    assert user.password_is_temp is False
+    assert verify_password(password, user.password_hash) is True
 
     changed = client.post(
-        "/api/v1/auth/force-change-password",
-        json={"new_password": "CrossNewPass!2026"},
+        "/api/v1/auth/change-password",
+        json={
+            "current_password": "InitialCrossPass!2026",
+            "new_password": "CrossNewPass!2026",
+        },
         headers=headers,
     )
     assert changed.status_code == 200, changed.text
@@ -384,26 +410,24 @@ def test_new_buyer_via_webhook_is_not_platform_admin_and_can_activate(
     db.refresh(user)
     assert user.password_is_temp is True
 
-    # The shared provisioning hook delivered the combined activation email.
+    # The shared provisioning hook delivered the single-use setup claim.
+    token = _claim_token(outbox, order.buyer_email)
+    assert "Temporary password" not in _claim_message(outbox, order.buyer_email).body
 
-    activation = _activation_message(outbox, order.buyer_email)
-    assert "Temporary password" in activation.body
-    temp_match = re.search(r"Temporary password\s+(\S+)", activation.body)
-    assert temp_match
-    temp_password = temp_match.group(1)
-    code = _activation_code(outbox, order.buyer_email)
+    denied = _login(client, order.buyer_email, "AnyPassword!2026")
+    assert denied.status_code == 401
 
-    denied = _login(client, order.buyer_email, temp_password)
-    assert denied.status_code == 403
-    assert "Email verification required" in denied.json()["detail"]
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="InitialWebhookPass!2026"
+    )
+    db.refresh(user)
+    assert user.email_verified is True
+    assert user.password_is_temp is False
+    assert verify_password(password, user.password_hash) is True
 
-    assert _verify(client, order.buyer_email, code).status_code == 200
-    login = _login(client, order.buyer_email, temp_password)
-    assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     me = client.get("/api/v1/auth/me", headers=headers)
     assert me.status_code == 200, me.text
-    assert me.json()["password_is_temp"] is True
+    assert me.json()["password_is_temp"] is False
 
 
 
@@ -413,70 +437,61 @@ def test_new_buyer_via_webhook_is_not_platform_admin_and_can_activate(
 # ---------------------------------------------------------------------------
 
 
-def test_expired_activation_code_is_rejected(db, client, outbox, storefront):
+def test_expired_setup_claim_is_rejected(db, client, outbox, storefront):
     order, result, user, profile = _new_buyer(db, storefront, "expired-buyer@example.com")
-    code = _activation_code(outbox, order.buyer_email)
+    token = _claim_token(outbox, order.buyer_email)
 
-    verification = (
-        db.query(EmailVerificationCode)
-        .filter(EmailVerificationCode.user_id == user.id)
-        .one()
-    )
-    verification.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    claim = db.query(CredentialClaim).filter(CredentialClaim.order_id == order.id).one()
+    claim.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     db.commit()
 
-    response = _verify(client, order.buyer_email, code)
+    response = _complete_setup(client, order.buyer_email, token)
     assert response.status_code == 400
     assert "expired" in response.json()["detail"].lower()
 
     db.refresh(user)
     assert user.email_verified is False
-    denied = _login(client, order.buyer_email, result.temporary_password)
-    assert denied.status_code == 403
+    denied = _login(client, order.buyer_email, "AnyPassword!2026")
+    assert denied.status_code == 401
 
-
-def test_verification_code_is_scoped_to_its_email(db, client, outbox, storefront):
+def test_setup_claim_is_scoped_to_its_email(db, client, outbox, storefront):
     order_a, result_a, user_a, _ = _new_buyer(db, storefront, "code-a@example.com")
     order_b, result_b, user_b, _ = _new_buyer(db, storefront, "code-b@example.com")
 
-    code_a = _activation_code(outbox, "code-a@example.com")
+    token_a = _claim_token(outbox, "code-a@example.com")
 
-    # A's code cannot be used to verify B's address.
-    foreign = _verify(client, "code-b@example.com", code_a)
+    # A's claim cannot be used to verify B's address.
+    foreign = _complete_setup(client, "code-b@example.com", token_a)
     assert foreign.status_code == 400
+    assert "does not match" in foreign.json()["detail"].lower()
     db.refresh(user_b)
     assert user_b.email_verified is False
 
-    # B can activate with its own code; A remains unverified.
-    assert _verify(
-        client, "code-b@example.com", _activation_code(outbox, "code-b@example.com")
-    ).status_code == 200
+    # B can claim with its own link; A remains unverified.
+    _activate(client, outbox, "code-b@example.com", password="InitialBPass!2026")
     db.refresh(user_b)
     assert user_b.email_verified is True
     db.refresh(user_a)
     assert user_a.email_verified is False
-    denied_a = _login(client, "code-a@example.com", result_a.temporary_password)
-    assert denied_a.status_code == 403
+    denied_a = _login(client, "code-a@example.com", "AnyPassword!2026")
+    assert denied_a.status_code == 401
 
-
-def test_max_attempts_locks_the_activation_code(db, client, outbox, storefront):
+def test_invalid_claim_attempts_do_not_burn_the_valid_link(db, client, outbox, storefront):
     order, result, user, profile = _new_buyer(db, storefront, "locked-buyer@example.com")
 
-    for _ in range(3):
-        response = _verify(client, order.buyer_email, "abcdef")
+    for _ in range(5):
+        response = _complete_setup(client, order.buyer_email, "not-a-real-token")
         assert response.status_code == 400
 
-    locked = _verify(
-        client, order.buyer_email, _activation_code(outbox, order.buyer_email)
+    # The valid single-use link still works after invalid attempts.
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="InitialLockPass!2026"
     )
-    assert locked.status_code == 400
-    assert "Too many attempts" in locked.json()["detail"]
-
     db.refresh(user)
-    assert user.email_verified is False
-    denied = _login(client, order.buyer_email, result.temporary_password)
-    assert denied.status_code == 403
-
+    assert user.email_verified is True
+    assert verify_password(password, user.password_hash) is True
+    denied = _login(client, order.buyer_email, "AnyPassword!2026")
+    assert denied.status_code == 401
 
 # ---------------------------------------------------------------------------
 # Existing buyers and trusted administrators
@@ -687,7 +702,7 @@ def test_repeated_provisioning_is_idempotent_and_renewal_reuses_workspace(
     assert not third_ent.has_any_purchase
 
 
-def test_new_multi_agent_buyer_gets_one_activation_with_all_credentials(
+def test_new_multi_agent_buyer_gets_one_setup_claim_for_both_agents(
     db, client, outbox, storefront
 ):
     order = _both_order(db, storefront, "team-buyer@example.com")
@@ -700,33 +715,46 @@ def test_new_multi_agent_buyer_gets_one_activation_with_all_credentials(
     assert user.email_verified is False
     assert len(result.profiles) == 2
     assert {p.role for p in result.profiles} == {ROLE_SALES_AGENT, ROLE_SUPPORT_AGENT}
-    assert result.profiles[0].temporary_password
+    assert result.profiles[0].claim_token
 
-    activation = _activation_message(outbox, order.buyer_email)
-    assert result.profiles[0].temporary_password in activation.body
+    # One single-use claim covers the whole multi-agent order; no plaintext
+    # credentials are emailed.
+    claims = [
+        m
+        for m in outbox.outbox
+        if m.to == order.buyer_email
+        and "complete your workspace setup" in (m.subject or "").lower()
+    ]
+    assert len(claims) == 1
+    body = claims[0].body
+    assert "Temporary password" not in body
     for agent in result.profiles:
-        assert agent.profile.api_key in activation.body
-        assert agent.profile.widget_token in activation.body
-    code = _activation_code(outbox, order.buyer_email)
+        assert agent.profile.api_key not in body
+        assert agent.profile.widget_token not in body
+    token = _claim_token(outbox, order.buyer_email)
 
-    denied = _login(
-        client, order.buyer_email, result.profiles[0].temporary_password
-    )
-    assert denied.status_code == 403
+    denied = _login(client, order.buyer_email, "AnyPassword!2026")
+    assert denied.status_code == 401
+    assert "access_token" not in denied.json()
 
-    assert _verify(client, order.buyer_email, code).status_code == 200
-    login = _login(
-        client, order.buyer_email, result.profiles[0].temporary_password
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="InitialTeamPass!2026"
     )
-    assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    db.refresh(user)
+    assert user.email_verified is True
+    assert user.password_is_temp is False
+    assert verify_password(password, user.password_hash) is True
+
     me = client.get("/api/v1/auth/me", headers=headers)
     assert me.status_code == 200, me.text
-    assert me.json()["password_is_temp"] is True
+    assert me.json()["password_is_temp"] is False
 
     changed = client.post(
-        "/api/v1/auth/force-change-password",
-        json={"new_password": "TeamNewPass!2026"},
+        "/api/v1/auth/change-password",
+        json={
+            "current_password": "InitialTeamPass!2026",
+            "new_password": "TeamNewPass!2026",
+        },
         headers=headers,
     )
     assert changed.status_code == 200, changed.text
@@ -740,7 +768,6 @@ def test_new_multi_agent_buyer_gets_one_activation_with_all_credentials(
     assert own.status_code == 200
     assert client.get("/api/v1/sales-desk/conversations", headers=headers).status_code == 200
 
-
     support_profile = db.execute(
         select(WorkspaceProfile).where(
             WorkspaceProfile.organization_id
@@ -749,7 +776,6 @@ def test_new_multi_agent_buyer_gets_one_activation_with_all_credentials(
         )
     ).scalar_one()
     assert support_profile.status == PROVISION_READY
-
 
 def test_quote_checkout_for_buyer_uses_seller_org(
     db, client, storefront, monkeypatch
@@ -842,14 +868,16 @@ def test_buyer_telegram_link_uses_buyer_email(db, client, outbox, storefront):
     order, result, user, profile = _new_buyer(
         db, storefront, "telegram-buyer@example.com"
     )
-    _activate(client, outbox, order.buyer_email)
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="InitialTelegramPass!2026"
+    )
 
-    login = _login(client, order.buyer_email, result.temporary_password)
-    assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     changed = client.post(
-        "/api/v1/auth/force-change-password",
-        json={"new_password": "TelegramBuyer!2026"},
+        "/api/v1/auth/change-password",
+        json={
+            "current_password": "InitialTelegramPass!2026",
+            "new_password": "TelegramBuyer!2026",
+        },
         headers=headers,
     )
     assert changed.status_code == 200, changed.text
@@ -870,13 +898,16 @@ def test_order_visibility_for_seller_buyer_and_third_party(
     order, result, user, profile = _new_buyer(
         db, storefront, "visibility-buyer@example.com"
     )
-    _activate(client, outbox, order.buyer_email)
-    login = _login(client, order.buyer_email, result.temporary_password)
-    assert login.status_code == 200, login.text
-    buyer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    buyer_headers, password = _activate(
+        client, outbox, order.buyer_email, password="InitialVisibilityPass!2026"
+    )
+
     changed = client.post(
-        "/api/v1/auth/force-change-password",
-        json={"new_password": "VisibilityBuyer!2026"},
+        "/api/v1/auth/change-password",
+        json={
+            "current_password": "InitialVisibilityPass!2026",
+            "new_password": "VisibilityBuyer!2026",
+        },
         headers=buyer_headers,
     )
     assert changed.status_code == 200, changed.text

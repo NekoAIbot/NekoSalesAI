@@ -543,6 +543,8 @@ def complete_setup(
         claim.claimed_at = now
         user = claim.user
         user.password_hash = hash_password(payload.password)
+        # The buyer chose this password, so it is not a temporary credential.
+        user.password_is_temp = False
         user.is_active = True
         user.email_verified = True  # SEC-01: Establish email verification upon legitimate claim token redemption
 
