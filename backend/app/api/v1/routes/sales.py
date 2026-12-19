@@ -7,9 +7,9 @@ authentication.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from jose import JWTError, jwt
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
-
+from app.auth.dependencies import _authenticated_user
 from app.catalog import COMPANY, FAQS, STOREFRONT_CONFIG
 from app.config.settings import settings
 from app.dependencies.database import get_db
@@ -18,7 +18,6 @@ from app.payments import PaymentsNotConfigured, PaystackError, PaystackRejectedR
 from app.payments.checkout import CheckoutError, CheckoutService
 from app.pricing.quotes import reference_from_plan_code
 from app.repositories.organization_repository import OrganizationRepository
-from app.repositories.user_repository import UserRepository
 from app.schemas.checkout import OrderOut
 from app.schemas.sales import (
     ConversationCheckoutIn,
@@ -37,27 +36,31 @@ router = APIRouter(
 
 def _is_authorized_admin(request: Request, db: Session) -> bool:
     """Validate whether the incoming request is genuinely authenticated as a trusted admin.
+
     Client-controlled headers alone (e.g. X-Nera-Debug-Reasoning or any custom admin secret header)
     are NEVER trusted to grant administrative access. Administrative privileges strictly require
     server-side cryptographic verification of an active admin session via JWT Bearer token.
+
+    Verification goes through the same _authenticated_user path as every protected
+    route, so a token from an older session generation (one bumped by a password
+    reset or forced rotation) is rejected here too. Decoding the JWT directly in
+    this helper would have silently exempted privileged sales responses from
+    session invalidation.
     """
     auth_header = request.headers.get("Authorization")
     if not auth_header or not auth_header.startswith("Bearer "):
         return False
 
-    token = auth_header[7:].strip()
     try:
-        payload = jwt.decode(
-            token,
-            settings.SECRET_KEY,
-            algorithms=[settings.JWT_ALGORITHM],
+        credentials = HTTPAuthorizationCredentials(
+            scheme="Bearer",
+            credentials=auth_header[7:].strip(),
         )
-        user_id = int(payload.get("sub", 0))
-    except (JWTError, KeyError, ValueError):
+        user = _authenticated_user(credentials, db)
+    except HTTPException:
         return False
 
-    user = UserRepository(db).get_by_id(user_id)
-    return bool(user and user.is_active and user.is_admin)
+    return bool(user.is_active and user.is_admin)
 
 
 def _default_organization_id(db: Session) -> int:

@@ -557,7 +557,7 @@ def complete_setup(
         db.commit()
 
         from app.auth.service import create_access_token
-        access_token = create_access_token(subject=str(user.id))
+        access_token = create_access_token(subject=str(user.id), token_version=user.token_version)
     except HTTPException:
         db.rollback()
         raise

@@ -241,7 +241,7 @@ class AuthService:
             raise ValueError("TOTP code required. Use /auth/login/totp")
 
         token = create_access_token(
-            subject=str(user.id)
+            subject=str(user.id), token_version=user.token_version
         )
 
         return {
@@ -270,7 +270,7 @@ class AuthService:
         if not self._verify_totp(user.totp_secret, totp_code):
             raise ValueError("Invalid TOTP code.")
 
-        token = create_access_token(subject=str(user.id))
+        token = create_access_token(subject=str(user.id), token_version=user.token_version)
 
         return {
             "access_token": token,
@@ -300,7 +300,7 @@ class AuthService:
         if not self._verify_and_consume_recovery_code(user, recovery_code):
             raise ValueError("Invalid or already used recovery code.")
 
-        token = create_access_token(subject=str(user.id))
+        token = create_access_token(subject=str(user.id), token_version=user.token_version)
 
         return {
             "access_token": token,
@@ -738,6 +738,8 @@ class AuthService:
         user.password_hash = hash_password(new_password)
         user.password_is_temp = False
         reset_token.used = True
+        # A credential reset invalidates every previously issued session.
+        user.token_version += 1
         self.db.commit()
 
         return True
@@ -761,6 +763,8 @@ class AuthService:
         validate_password_policy(temp)
         user.password_hash = hash_password(temp)
         user.password_is_temp = True
+        # A fresh temporary password invalidates older sessions.
+        user.token_version += 1
         self.db.commit()
         return temp
 

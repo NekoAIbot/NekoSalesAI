@@ -17,6 +17,7 @@ from app.models.approval_request import (
 )
 from app.models.conversation import STAGE_AWAITING_APPROVAL, ROLE_HUMAN
 from app.models.organization import Organization
+from app.models.user import User
 
 
 @pytest.fixture
@@ -94,8 +95,10 @@ def desk_headers(client, storefront, db) -> dict[str, str]:
 def send(client, token, body):
     from jose import jwt
 
+    # The storefront fixture seeds admin id 9999 at the default session
+    # generation (0) and never rotates it within a test.
     admin_token = jwt.encode(
-        {"sub": "9999"},
+        {"sub": "9999", "tv": 0},
         settings.SECRET_KEY,
         algorithm=settings.JWT_ALGORITHM,
     )
@@ -157,8 +160,10 @@ def test_catalog_endpoint_publishes_no_price_at_all(client):
 def test_starting_a_conversation_returns_a_greeting(client, storefront):
     from jose import jwt
 
+    # The storefront fixture seeds admin id 9999 at the default session
+    # generation (0) and never rotates it within a test.
     admin_token = jwt.encode(
-        {"sub": "9999"},
+        {"sub": "9999", "tv": 0},
         settings.SECRET_KEY,
         algorithm=settings.JWT_ALGORITHM,
     )
@@ -177,6 +182,32 @@ def test_starting_a_conversation_returns_a_greeting(client, storefront):
     assert len(data["messages"]) == 1
     assert data["messages"][0]["role"] == "agent"
     assert data["messages"][0]["reasoning"]["rule"] == "greeting"
+
+
+def test_stale_admin_token_loses_debug_reasoning(client, storefront, db):
+    """Session invalidation must cover the privileged sales response too.
+
+    Public conversation endpoints are unauthenticated by design, but the
+    debug-reasoning header is a privilege: it must require a current admin
+    session, not merely any signed-in admin token.
+    """
+    from app.core.security.tokens import create_access_token
+
+    admin = db.query(User).filter(User.id == 9999).one()
+    stale_token = create_access_token(str(admin.id), token_version=admin.token_version)
+
+    admin.token_version += 1
+    db.commit()
+
+    response = client.post(
+        "/api/v1/sales/conversations",
+        headers={
+            "Authorization": f"Bearer {stale_token}",
+            "X-Nera-Debug-Reasoning": "true",
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["messages"][0]["reasoning"] is None
 
 
 def test_conversation_without_storefront_org_fails_honestly(client):

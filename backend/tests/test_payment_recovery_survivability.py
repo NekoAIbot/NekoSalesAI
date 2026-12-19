@@ -287,42 +287,32 @@ def test_09_customer_signs_in_later_and_retrieves_purchased_product(
     user = db.query(User).filter(User.email == test_order.buyer_email).first()
     assert user is not None
 
-    # The provisioning flow issues a one-time code; the buyer must verify it
-    # before a session is issued, so complete that step here.
-    messages = [
+    # Provisioning delivers a single-use setup claim (no plaintext password),
+    # so redeem it to obtain the buyer's real, current session.
+    claim_messages = [
         message
         for message in outbox.outbox
-        if message.to == user.email and "verification code" in message.body.lower()
+        if message.to == user.email
+        and "complete your workspace setup" in (message.subject or "").lower()
     ]
-    assert messages, "No activation email for the provisioned buyer"
-    import re
-
-    code = re.search(r"(\d{6})", messages[-1].body).group(1)
-    verification = client.post(
-        "/api/v1/auth/email-verification/verify",
-        json={"email": user.email, "code": code},
-    )
-    assert verification.status_code == 200, verification.text
-
-    # Issue JWT token for customer
-    from jose import jwt
-    token = jwt.encode({"sub": str(user.id)}, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
-    headers = {"Authorization": f"Bearer {token}"}
-
-    # The activation email carries a one-time temporary password; complete
-    # the mandatory password change before the buyer can use the workspace.
+    assert claim_messages, "No setup claim email for the provisioned buyer"
     import re as _re
 
-    temporary = _re.search(
-        r"Temporary password\s+(\S+)", messages[-1].body
+    match = _re.search(r"[?&]token=([A-Za-z0-9_-]+)", claim_messages[-1].body)
+    assert match, "No claim token in setup email"
+    activated = client.post(
+        "/api/v1/auth/complete-setup",
+        json={
+            "claim_token": match.group(1),
+            "email": user.email,
+            "password": "RecoveredPass!2026",
+        },
     )
-    assert temporary, "No temporary password in activation email"
-    changed = client.post(
-        "/api/v1/auth/force-change-password",
-        headers=headers,
-        json={"new_password": "RecoveredPass!2026"},
-    )
-    assert changed.status_code == 200, changed.text
+    assert activated.status_code == 200, activated.text
+    headers = {"Authorization": f"Bearer {activated.json()['access_token']}"}
+    db.refresh(user)
+    assert user.email_verified is True
+    assert user.password_is_temp is False
 
     # Retrieve customer orders
     orders_res = client.get("/api/v1/checkout/orders", headers=headers)
@@ -359,8 +349,11 @@ def test_10_repeated_recovery_attempts_do_not_duplicate_provisioning(client: Tes
     db.commit()
     db.refresh(user)
 
-    from jose import jwt
-    token = jwt.encode({"sub": str(user.id)}, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    from app.core.security.tokens import create_access_token
+
+    # Hand-minted tokens must carry the session generation the shared
+    # dependency enforces, or they would be rejected as stale.
+    token = create_access_token(str(user.id), token_version=user.token_version)
     headers = {"Authorization": f"Bearer {token}"}
 
     mock_charge = Charge(

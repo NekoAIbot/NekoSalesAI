@@ -345,8 +345,22 @@ def test_customer_organization_isolation(client, db):
     db.add(order_b)
     db.commit()
 
-    token_a = jwt.encode({"sub": str(user_a.id)}, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
-    token_b = jwt.encode({"sub": str(user_b.id)}, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    token_a = jwt.encode(
+        {
+            "sub": str(user_a.id),
+            "tv": int(user_a.token_version),
+        },
+        settings.SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+    token_b = jwt.encode(
+        {
+            "sub": str(user_b.id),
+            "tv": int(user_b.token_version),
+        },
+        settings.SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
 
     # User A lists orders -> sees only order A
     resp_a = client.get("/api/v1/checkout/orders", headers={"Authorization": f"Bearer {token_a}"})
@@ -407,7 +421,14 @@ def test_client_headers_never_grant_admin_or_reasoning(client, storefront_org, d
     db.commit()
     db.refresh(norm_user)
 
-    norm_token = jwt.encode({"sub": str(norm_user.id)}, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    norm_token = jwt.encode(
+        {
+            "sub": str(norm_user.id),
+            "tv": int(norm_user.token_version),
+        },
+        settings.SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
     norm_resp = client.post(
         f"/api/v1/sales/conversations/{token}/messages",
         json={"body": "Hello as standard customer"},
@@ -431,7 +452,14 @@ def test_client_headers_never_grant_admin_or_reasoning(client, storefront_org, d
     db.commit()
     db.refresh(admin_user)
 
-    admin_token = jwt.encode({"sub": str(admin_user.id)}, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    admin_token = jwt.encode(
+        {
+            "sub": str(admin_user.id),
+            "tv": int(admin_user.token_version),
+        },
+        settings.SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
     admin_resp = client.post(
         f"/api/v1/sales/conversations/{token}/messages",
         json={"body": "Admin system query"},

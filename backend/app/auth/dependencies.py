@@ -32,8 +32,9 @@ def _authenticated_user(
         )
 
         user_id = int(payload["sub"])
+        token_version = payload.get("tv")
 
-    except (JWTError, KeyError, ValueError) as exc:
+    except (JWTError, KeyError, ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token.",
@@ -45,6 +46,14 @@ def _authenticated_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found.",
+        )
+
+    # Session generation check: a token minted before a password reset or
+    # invalidation is rejected even if it has not expired.
+    if token_version is None or int(token_version) != user.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired. Please sign in again.",
         )
 
     return user
@@ -108,7 +117,13 @@ def get_current_user_optional(
     credentials: HTTPAuthorizationCredentials | None = Depends(security_optional),
     db: Session = Depends(get_db),
 ) -> User | None:
-    """Optional authenticated user without raising 401 when token is absent."""
+    """Optional authenticated user without raising 401 when token is absent.
+
+A token that is present but invalid or from an older session generation is
+treated as anonymous rather than trusted: the session-generation check is the
+same one every protected route uses, so a credential reset cannot leave a
+live-looking identity on a public checkout endpoint.
+"""
     if not credentials or not credentials.credentials:
         return None
     try:
@@ -118,7 +133,15 @@ def get_current_user_optional(
             algorithms=[settings.JWT_ALGORITHM],
         )
         user_id = int(payload["sub"])
-    except (JWTError, KeyError, ValueError):
+        token_version = payload.get("tv")
+    except (JWTError, KeyError, ValueError, TypeError):
         return None
 
-    return UserRepository(db).get_by_id(user_id)
+    user = UserRepository(db).get_by_id(user_id)
+    if user is None:
+        return None
+
+    if token_version is None or int(token_version) != user.token_version:
+        return None
+
+    return user

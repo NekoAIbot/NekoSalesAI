@@ -161,10 +161,15 @@ def test_unauthorized_header_cannot_bypass_reasoning_boundary(client, storefront
     db.refresh(admin_user)
 
     admin_token = jwt.encode(
-        {"sub": str(admin_user.id)},
-        settings.SECRET_KEY,
-        algorithm=settings.JWT_ALGORITHM,
-    )
+            {
+                "sub": str(admin_user.id),
+                # New session tokens carry the generation; hand-minted tokens must
+                # too, or the shared auth dependency rejects them as stale.
+                "tv": int(admin_user.token_version),
+            },
+            settings.SECRET_KEY,
+            algorithm=settings.JWT_ALGORITHM,
+        )
     admin_headers = {
         "Authorization": f"Bearer {admin_token}",
         "X-Nera-Debug-Reasoning": "true",

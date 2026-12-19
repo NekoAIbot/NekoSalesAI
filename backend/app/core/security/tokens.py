@@ -12,14 +12,15 @@ from jose import JWTError, jwt
 from app.config.settings import settings
 
 
-def create_access_token(subject: str) -> str:
-    """Issue a signed token for a user id."""
+def create_access_token(subject: str, token_version: int = 0) -> str:
+    """Issue a signed token for a user id and session generation."""
     expire = datetime.now(UTC) + timedelta(
         minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
 
     payload = {
         "sub": str(subject),
+        "tv": int(token_version),
         "exp": expire,
     }
 

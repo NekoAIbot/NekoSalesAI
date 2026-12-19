@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, ForeignKey, String
+from sqlalchemy import Boolean, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base_model import BaseModel
@@ -47,6 +47,15 @@ class User(BaseModel):
     password_is_temp: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
+    )
+
+    # Session generation. Bumping it invalidates every previously issued JWT
+    # for this user without touching their credentials.
+    token_version: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        nullable=False,
+        server_default="0",
     )
 
     totp_secret: Mapped[str | None] = mapped_column(

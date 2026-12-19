@@ -24,7 +24,7 @@ from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from tests.test_provisioning_admin_regression import (
     _activate,
-    _activation_code,
+    _claim_token,
     _login,
     _make_user,
     _new_buyer,
@@ -84,56 +84,41 @@ def _force_change(client, headers, new_password):
     )
 
 
-def test_b4_temporary_password_required_and_mandatory_replacement_enforced(
+def test_b4_claim_required_before_login_and_password_set_at_activation(
     db, client, outbox, storefront
 ):
     order, result, user, profile = _new_buyer(db, storefront, "b4-temp@example.com")
     db.refresh(user)
+    assert user.email_verified is False
     assert user.password_is_temp is True
 
-    # Before email verification the temporary password is not a session.
+    # The temporary credential is not a session: the buyer must prove control
+    # of the email through the single-use claim before any token is issued.
     denied = _login(client, order.buyer_email, result.temporary_password)
-    assert denied.status_code == 403
+    assert denied.status_code == 403, denied.text
     assert "Email verification required" in denied.json()["detail"]
 
-    activation = _activate(client, outbox, order.buyer_email)
-    assert activation is not None
-
-    # After verification the temporary password can authenticate, but every
-    # protected workspace operation is denied until it is replaced.
-    login = _login(client, order.buyer_email, result.temporary_password)
-    assert login.status_code == 200, login.text
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-    me = client.get("/api/v1/auth/me", headers=headers)
-    assert me.status_code == 200, me.text
-    assert me.json()["password_is_temp"] is True
-
-    own_before = client.get(
-        f"/api/v1/organizations/{profile.organization_id}", headers=headers
+    # Redeeming the claim verifies the email and sets the password the buyer
+    # uses from then on; there is no separate temporary-password phase.
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="BuyersNewPass!2026"
     )
-    assert own_before.status_code == 403, own_before.text
-    assert "Password change required" in own_before.json()["detail"]
-
-    changed = _force_change(client, headers, "BuyersNewPass!2026")
-    assert changed.status_code == 200, changed.text
     db.refresh(user)
+    assert user.email_verified is True
     assert user.password_is_temp is False
 
-    me_after = client.get("/api/v1/auth/me", headers=headers)
-    assert me_after.status_code == 200, me_after.text
-    assert me_after.json()["password_is_temp"] is False
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200, me.text
+    assert me.json()["password_is_temp"] is False
 
-    own_after = client.get(
-        f"/api/v1/organizations/{profile.organization_id}", headers=headers
-    )
-    assert own_after.status_code == 200, own_after.text
+    own = client.get(f"/api/v1/organizations/{profile.organization_id}", headers=headers)
+    assert own.status_code == 200, own.text
 
-    # The old temporary password is dead; the new password is the credential.
+    # The pre-claim credential is dead; the activation password is the credential.
     old_login = _login(client, order.buyer_email, result.temporary_password)
     assert old_login.status_code == 401, old_login.text
-    new_login = _login(client, order.buyer_email, "BuyersNewPass!2026")
+    new_login = _login(client, order.buyer_email, password)
     assert new_login.status_code == 200, new_login.text
-
 
 def test_b4_recovery_code_rejected_before_verification_and_not_consumed(
     db, client, outbox, storefront
@@ -187,27 +172,39 @@ def test_b4_recovery_code_rejected_before_verification_and_not_consumed(
 
 def test_b4_api_key_requires_workspace_activation(db, client, outbox, storefront):
     order, result, user, profile = _new_buyer(db, storefront, "b4-api@example.com")
-    api_key = result.profiles[0].api_key
+    old_api_key = result.profiles[0].api_key
     assert user.email_verified is False
 
     # An unactivated workspace must not gain protected access through its API
     # key. The key is a machine credential; the gate is the workspace activation
     # anchor (the paying buyer's verified email), not the buyer's session.
     with pytest.raises(HTTPException) as exc:
-        workspace_from_api_key(x_api_key=api_key, db=db)
+        workspace_from_api_key(x_api_key=old_api_key, db=db)
     assert exc.value.status_code == 401
 
-    # Email verification activates the workspace. The temporary password is
-    # still active, but the machine credential is not coupled to that
-    # individual password replacement.
-    assert _verify(
-        client, order.buyer_email, _activation_code(outbox, order.buyer_email)
-    ).status_code == 200
+    # Claiming verifies the buyer, activates the workspace and rotates the key;
+    # the response carries the new credential, which is the one that now works.
+    token = _claim_token(outbox, order.buyer_email)
+    setup = client.post(
+        "/api/v1/auth/complete-setup",
+        json={
+            "claim_token": token,
+            "email": order.buyer_email,
+            "password": "ApiPass!2026",
+        },
+    )
+    assert setup.status_code == 200, setup.text
+    api_key = setup.json()["api_key"]
     db.refresh(user)
     assert user.email_verified is True
+
     matched = workspace_from_api_key(x_api_key=api_key, db=db)
     assert matched.id == profile.id
     assert matched.organization_id == profile.organization_id
+
+    # The pre-claim key was rotated by the claim and must not keep working.
+    with pytest.raises(HTTPException):
+        workspace_from_api_key(x_api_key=old_api_key, db=db)
 
     # A second workspace resolves to its own profile, never the first.
     order2, result2, user2, profile2 = _new_buyer(
@@ -216,16 +213,20 @@ def test_b4_api_key_requires_workspace_activation(db, client, outbox, storefront
     with pytest.raises(HTTPException) as exc2:
         workspace_from_api_key(x_api_key=result2.profiles[0].api_key, db=db)
     assert exc2.value.status_code == 401
-    assert _verify(
-        client, order2.buyer_email, _activation_code(outbox, order2.buyer_email)
-    ).status_code == 200
-    matched2 = workspace_from_api_key(
-        x_api_key=result2.profiles[0].api_key, db=db
+    token2 = _claim_token(outbox, order2.buyer_email)
+    setup2 = client.post(
+        "/api/v1/auth/complete-setup",
+        json={
+            "claim_token": token2,
+            "email": order2.buyer_email,
+            "password": "ApiPass2!2026",
+        },
     )
+    assert setup2.status_code == 200, setup2.text
+    matched2 = workspace_from_api_key(x_api_key=setup2.json()["api_key"], db=db)
     assert matched2.id == profile2.id
     assert matched2.organization_id == profile2.organization_id
     assert matched2.organization_id != profile.organization_id
-
 
 def test_b4_mail_failure_fail_closed(db, client, storefront):
     set_transport(FailingTransport())
@@ -246,16 +247,19 @@ def test_b4_activation_secrets_not_in_logs(db, client, outbox, storefront, caplo
         order, result, user, profile = _new_buyer(
             db, storefront, "b4-log-secrets@example.com"
         )
-    message = _wait_for_activation_message(outbox, order.buyer_email)
-    match = re.search(r"Email verification code\s+(\d{6})", message.body)
+    message = _wait_for_message(
+        outbox, order.buyer_email, "complete your workspace setup"
+    )
+    match = re.search(r"[?&]token=([A-Za-z0-9_-]+)", message.body)
     assert match
-    code = match.group(1)
-    assert result.temporary_password in message.body
-    assert code in message.body
-    text = "\n".join(record.getMessage() for record in caplog.records)
-    assert result.temporary_password not in text
-    assert code not in text
+    token = match.group(1)
 
+    # The claim link carries no plaintext password or email code any more.
+    assert "Temporary password" not in message.body
+    assert "Email verification code" not in message.body
+
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert token not in text
 
 def test_b4_resend_and_reset_do_not_bypass_verification(
     db, client, outbox, storefront
@@ -267,18 +271,21 @@ def test_b4_resend_and_reset_do_not_bypass_verification(
         "/api/v1/auth/email-verification/send", json={"email": order.buyer_email}
     )
     # The 60-second cooldown is a rate limit, not a bypass. The original
-    # activation code remains the valid path.
+    # claim remains the valid path.
     assert resend.status_code in (200, 400), resend.text
     if resend.status_code == 400:
         assert "wait" in resend.text.lower()
+
     denied = _login(client, order.buyer_email, result.temporary_password)
     assert denied.status_code == 403
-    assert _verify(
-        client, order.buyer_email, _activation_code(outbox, order.buyer_email)
-    ).status_code == 200
-    assert _login(
-        client, order.buyer_email, result.temporary_password
-    ).status_code == 200
+    assert "Email verification required" in denied.json()["detail"]
+
+    # Claiming is still required after a resend; it also sets the password.
+    headers, password = _activate(
+        client, outbox, order.buyer_email, password="ResendPass!2026"
+    )
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+    assert _login(client, order.buyer_email, password).status_code == 200
 
     # A password reset on a fresh buyer must not clear the email gate.
     order2, result2, user2, profile2 = _new_buyer(
@@ -300,7 +307,6 @@ def test_b4_resend_and_reset_do_not_bypass_verification(
     assert reset.status_code == 200, reset.text
     after_reset = _login(client, order2.buyer_email, "ResetNewPass!2026")
     assert after_reset.status_code == 403, after_reset.text
-
 
 def test_b4_existing_verified_customer_retains_access(db, client, storefront):
     customer_org = _other_org(db, "b4-customer", "B4 Customer")
