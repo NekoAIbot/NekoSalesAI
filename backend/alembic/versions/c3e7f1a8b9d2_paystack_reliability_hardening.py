@@ -42,11 +42,20 @@ def upgrade() -> None:
         "credential_claims",
         ["dispatch_leased_until"],
     )
-    op.create_unique_constraint(
-        "uq_credential_claims_order_id",
-        "credential_claims",
-        ["order_id"],
-    )
+    # SQLite cannot add a constraint via ALTER TABLE, so it needs the
+    # copy-and-move batch path. PostgreSQL uses the direct constraint.
+    if op.get_context().dialect.name == "sqlite":
+        with op.batch_alter_table("credential_claims") as batch_op:
+            batch_op.create_unique_constraint(
+                "uq_credential_claims_order_id",
+                ["order_id"],
+            )
+    else:
+        op.create_unique_constraint(
+            "uq_credential_claims_order_id",
+            "credential_claims",
+            ["order_id"],
+        )
 
     # 2. System leases fencing token for distributed ownership fencing
     op.add_column(
@@ -58,7 +67,15 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_column("system_leases", "fencing_token")
 
-    op.drop_constraint("uq_credential_claims_order_id", "credential_claims", type_="unique")
+    if op.get_context().dialect.name == "sqlite":
+        with op.batch_alter_table("credential_claims") as batch_op:
+            batch_op.drop_constraint(
+                "uq_credential_claims_order_id", type_="unique"
+            )
+    else:
+        op.drop_constraint(
+            "uq_credential_claims_order_id", "credential_claims", type_="unique"
+        )
     op.drop_index("ix_credential_claims_dispatch_leased_until", table_name="credential_claims")
     op.drop_column("credential_claims", "dispatch_error")
     op.drop_column("credential_claims", "dispatch_leased_by")
