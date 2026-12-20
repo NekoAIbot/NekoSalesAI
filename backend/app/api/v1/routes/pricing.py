@@ -20,6 +20,7 @@ from app.pricing.complexity import (
     INTEGRATION_ADD_MINOR,
     INTEGRATION_LABELS,
     LANGUAGE_ADD_MINOR,
+    PRODUCT_BASE_MINOR,
     PRODUCT_NAMES,
     PRODUCT_SALES_AGENT,
     PRODUCT_SUPPORT_AGENT,
@@ -45,17 +46,12 @@ def pricing_options():
     Prices come from the pricing engine — one source of truth. Nothing here
     invents a figure the engine would disagree with.
     """
-    base_prices = {
-        PRODUCT_SALES_AGENT: 199_000_00,
-        PRODUCT_SUPPORT_AGENT: 149_000_00,
-        "workforce_agent": 348_000_00,
-    }
     return {
         "products": [
             {
                 "code": code,
                 "name": name,
-                "base_price_minor": base_prices.get(code, 0),
+                "base_price_minor": PRODUCT_BASE_MINOR.get(code, 0),
                 "currency": "NGN",
             }
             for code, name in PRODUCT_NAMES.items()
