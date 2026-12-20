@@ -37,7 +37,7 @@ Working tree: clean (before the roadmap/registers commit)
 
 1. Confirm CI run 50591547271 on 74978cb; record the result in this checkpoint and the acceptance register.
 2. Commit and push the master roadmap and registers.
-3. M02: the catalog/pricing reconciliation is complete (single source of truth, 72 tests passing); reconcile the published storefront copy and record any copy-only differences; the end-to-end journey is already covered by the provisioning and acceptance suites.
+3. M02: the catalog/pricing reconciliation is complete — single source of truth (commit 5e04f05), 72 tests passing, and the published copy matches the engine on every base, channel, integration, language and volume figure. The end-to-end journey is covered by the provisioning and acceptance suites. Next: M03 channel inventory.
 4. M08: decide the render.yaml healthCheckPath drift with the owner; document the backup/restore drill and dependency/load-test gaps.
 5. M09: request explicit owner authorization for production deployment and live payments; do not deploy before that decision.
 

@@ -56,7 +56,7 @@ Status: IN PROGRESS.
 
 Acceptance criteria: a new customer can discover a product, configure it, receive an accurate quote, complete a test payment, activate their account and access the purchased functionality without manual database intervention.
 
-Evidence: the catalog/pricing reconciliation is complete — /pricing/options now reads PRODUCT_BASE_MINOR from the pricing engine (commit 5e04f05), and 72 pricing, quote and catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency, cross-tenant), test_independent_acceptance (quote, checkout, webhook, tampering, isolation) and test_customer_boundary. No duplicate journey test was added.
+Evidence: the catalog/pricing reconciliation is complete — /pricing/options now reads PRODUCT_BASE_MINOR from the pricing engine (commit 5e04f05), and 72 pricing, quote and catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency, cross-tenant), test_independent_acceptance (quote, checkout, webhook, tampering, isolation) and test_customer_boundary. No duplicate journey test was added. Published-copy reconciliation: base ₦199,000/₦149,000/₦348,000, channel add-ons ₦4,000/₦8,000/₦3,000, integration ₦2,000, language ₦3,500, volume ₦5 per conversation and the ₦201,500 default all match the pricing engine; no price differences were found.
 
 Next action: inventory the catalog and pricing source of truth; produce a reconciliation table without changing any approved price.
 

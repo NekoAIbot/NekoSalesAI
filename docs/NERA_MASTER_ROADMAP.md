@@ -104,9 +104,9 @@ Reconcile existing product definitions and approved pricing against the authorit
 
 Exit criteria: a new customer can discover a product, configure it, receive an accurate quote, complete a test payment, activate their account and access the purchased functionality without manual database intervention.
 
-Status: IN PROGRESS. Sales, checkout, provisioning, payment recovery and onboarding code and regression tests already exist. The catalog/pricing reconciliation is complete: the public /pricing/options endpoint now reads PRODUCT_BASE_MINOR from the pricing engine instead of a duplicate literal, and 72 pricing/quote/catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency), test_independent_acceptance (quote, checkout, webhook, isolation) and test_customer_boundary; no duplicate journey test was added. Remaining: reconcile the published storefront copy against the same source and record any copy-only differences.
+Status: IN PROGRESS. Sales, checkout, provisioning, payment recovery and onboarding code and regression tests already exist. The catalog/pricing reconciliation is complete: the public /pricing/options endpoint now reads PRODUCT_BASE_MINOR from the pricing engine instead of a duplicate literal, and 72 pricing/quote/catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency), test_independent_acceptance (quote, checkout, webhook, isolation) and test_customer_boundary; no duplicate journey test was added. Reconciliation is complete: the published copy matches the engine on every base, channel, integration, language and volume figure. The only defect was the duplicated literal in /pricing/options, now removed. Remaining: proceed to M03 channel inventory.
 
-Next action: reconcile the published storefront copy (landing, pricing, products pages) against the same source and record any copy-only differences; then proceed to M03 channel inventory.
+Next action: proceed to M03 channel inventory, marking Telegram, WhatsApp and SMS blocked until credentials or paid-service decisions exist.
 
 ## 5. M03 — Multi-channel communication
 
