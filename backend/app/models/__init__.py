@@ -24,6 +24,7 @@ from app.models.phone_verification_code import PhoneVerificationCode
 from app.models.mira_memory import MiraMemory
 from app.models.credential_claim import CredentialClaim
 from app.models.system_lease import SystemLease
+from app.models.inventory import InventoryItem, InventoryReservation, StockMovement
 
 __all__ = [
     "Organization",
@@ -46,4 +47,7 @@ __all__ = [
     "MiraMemory",
     "CredentialClaim",
     "SystemLease",
+    "InventoryItem",
+    "InventoryReservation",
+    "StockMovement",
 ]

@@ -4,6 +4,8 @@ from app.api.v1.routes.checkout import router as checkout_router
 from app.api.v1.routes.contacts import router as contact_router
 from app.api.v1.routes.customers import router as customer_router
 from app.api.v1.routes.health import router as health_router
+from app.api.v1.routes.inventory import router as inventory_router
+from app.api.v1.routes.analytics import router as analytics_router
 from app.api.v1.routes.leads import router as lead_router
 from app.api.v1.routes.messaging import router as messaging_router
 from app.api.v1.routes.organizations import router as organization_router
@@ -32,3 +34,5 @@ api_router.include_router(widget_router)
 api_router.include_router(messaging_router)
 api_router.include_router(telegram_link_router)
 api_router.include_router(health_router)
+api_router.include_router(inventory_router)
+api_router.include_router(analytics_router)
