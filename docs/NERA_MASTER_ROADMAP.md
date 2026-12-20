@@ -5,7 +5,7 @@ Repository: NekoSalesAI
 Primary workspace: C:\NekoProjects\NekoSalesAI
 Release worktree: C:\NekoProjects\NekoSalesAI-stage-d
 Branch: release/m01-stage-d
-Last verified commit: 5e04f05 (fix(migrations): make downgrades idempotent across the orphaned-table cleanup)
+Last verified code commit: 5e04f05; docs HEAD f24cf31 (fix(migrations): make downgrades idempotent across the orphaned-table cleanup)
 Last verified CI: run 50539855955 on c714951 (success), run 50591547271 on 74978cb dispatched; run 50591953083 on 5e04f05 dispatched and pending confirmation
 
 Mission: Build NERA into a commercially viable, secure, intelligent business automation platform that enables businesses to automate sales, customer support, administrative workflows and customer lifecycle management.
