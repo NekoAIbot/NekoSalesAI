@@ -62,13 +62,13 @@ Next action: inventory the catalog and pricing source of truth; produce a reconc
 
 ## M03 — Multi-channel communication
 
-Status: PENDING.
+Status: IN PROGRESS.
 
 Acceptance criteria: every enabled channel passes end-to-end communication, identity isolation, delivery and conversation continuity tests; unavailable channels remain explicitly blocked.
 
-Evidence: website and email paths exist. Telegram, WhatsApp and SMS are blocked without credentials or paid services.
+Evidence: website/widget and transactional email paths are implemented. Telegram and WhatsApp have senders and webhook receivers wired in routes/messaging.py, and SMS has a Brevo provider, but TELEGRAM_BOT_TOKEN, WHATSAPP_* and BREVO_API_KEY are empty, so those channels are blocked rather than operational. Channel identity and shared conversation continuity are modeled in channel_identity and the messaging service.
 
-Next action: inventory channel adapters and credential requirements; record blocked status with reasons.
+Next action: provision credentials and run channel end-to-end tests, or keep the channels explicitly blocked with this inventory.
 
 ## M04 — Business management platform
 

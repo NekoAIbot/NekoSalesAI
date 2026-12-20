@@ -55,7 +55,7 @@ External blockers affecting individual capabilities must not prevent progress on
 |---|---|---|
 | M01 Foundation, security and reliability | VERIFIED (reconciliation complete) | 60/60 files, full downgrade cycle verified, CI green on c714951; 74978cb CI pending |
 | M02 Core commercial engine | IN PROGRESS | Catalog/pricing reconciliation complete; end-to-end journey covered by existing suites |
-| M03 Multi-channel communication | PENDING | Website/email paths exist; Telegram, WhatsApp, SMS blocked without credentials |
+| M03 Multi-channel communication | IN PROGRESS | Adapters and webhooks exist; Telegram/WhatsApp/SMS blocked without credentials |
 | M04 Business management platform | PENDING | Partial management surfaces; inventory and analytics not complete |
 | M05 Intelligent automation and orchestration | PENDING | Decision and automation code exists; guarded orchestration and cost monitoring incomplete |
 | M06 Premium customer experience | PENDING | Public site exists; full desktop/mobile audit and interaction test not done |
@@ -118,9 +118,9 @@ Avoid separate, inconsistent intelligence engines for different channels.
 
 Exit criteria: every enabled channel passes end-to-end communication, identity isolation, delivery and conversation continuity tests. Channels requiring unavailable credentials or paid services must remain explicitly marked as blocked, not operational.
 
-Status: PENDING. Website and email paths exist; Telegram, WhatsApp and SMS are blocked without credentials or paid services and must not be presented as operational.
+Status: IN PROGRESS. Website/widget and transactional email paths are implemented. Telegram and WhatsApp have senders and webhook receivers wired in, and SMS has a Brevo provider, but all three credentials are empty in this environment (TELEGRAM_BOT_TOKEN, WHATSAPP_ACCESS_TOKEN/PHONE_NUMBER_ID/APP_SECRET, BREVO_API_KEY), so those channels are blocked, not operational. Shared conversation continuity and channel identity are modeled in channel_identity and the messaging service.
 
-Next action: inventory channel adapters and credential requirements; mark unavailable channels blocked with explicit reasons.
+Next action: either provision the credentials and run the channel end-to-end tests, or keep the channels explicitly blocked with this inventory; do not present them as operational.
 
 ## 6. M04 — Business management platform
 
