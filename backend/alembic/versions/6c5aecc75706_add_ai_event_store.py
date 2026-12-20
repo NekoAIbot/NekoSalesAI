@@ -37,6 +37,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    import sqlalchemy as _sa
+    if not _sa.inspect(op.get_bind()).has_table("mission_events"):
+        return
     """Downgrade schema."""
 
     op.drop_index(op.f('ix_mission_events_source'), table_name='mission_events')

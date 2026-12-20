@@ -90,6 +90,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("dead_letter_jobs")
-    op.drop_table("worker_executions")
-    op.drop_table("activity_events")
+    # d1f4a86b2c07 drops these tables (without recreating them) and has an
+    # intentionally empty downgrade, so an older revision may already have
+    # removed them. Guard the drops so downgrading the whole chain is idempotent.
+    for table in ("dead_letter_jobs", "worker_executions", "activity_events"):
+        op.execute(f"DROP TABLE IF EXISTS {table}")

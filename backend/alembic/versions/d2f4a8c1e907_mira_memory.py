@@ -44,5 +44,3 @@ def downgrade() -> None:
         batch_op.drop_constraint("fk_channel_identities_owner_user_id_users", type_="foreignkey")
         batch_op.drop_column("owner_user_id")
 
-    op.drop_index("ix_channel_identities_owner_user_id", table_name="channel_identities")
-    op.drop_column("channel_identities", "owner_user_id")
