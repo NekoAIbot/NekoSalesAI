@@ -5,8 +5,8 @@ Repository: NekoSalesAI
 Primary workspace: C:\NekoProjects\NekoSalesAI
 Release worktree: C:\NekoProjects\NekoSalesAI-stage-d
 Branch: release/m01-stage-d
-Last verified code commit: 5e04f05; docs HEAD f24cf31 (fix(migrations): make downgrades idempotent across the orphaned-table cleanup)
-Last verified CI: run 50539855955 on c714951 (success), run 50591547271 on 74978cb dispatched; run 50591953083 on 5e04f05 dispatched and pending confirmation
+Last verified code commit: 5fc845d (inventory); render.yaml correction 0de398a (fix(migrations): make downgrades idempotent across the orphaned-table cleanup)
+Last verified CI: run 50539855955 on c714951 (success), run 50591547271 on 74978cb dispatched; run 50591953083 on 5e04f05 (success), run 50612917116 on 5fc845d dispatched and pending confirmation
 
 Mission: Build NERA into a commercially viable, secure, intelligent business automation platform that enables businesses to automate sales, customer support, administrative workflows and customer lifecycle management.
 
@@ -54,9 +54,9 @@ External blockers affecting individual capabilities must not prevent progress on
 | Milestone | Status | One-line state |
 |---|---|---|
 | M01 Foundation, security and reliability | VERIFIED (reconciliation complete) | 60/60 files, full downgrade cycle verified, CI green on c714951; 74978cb CI pending |
-| M02 Core commercial engine | IN PROGRESS | Catalog/pricing reconciliation complete; end-to-end journey covered by existing suites |
-| M03 Multi-channel communication | IN PROGRESS | Adapters and webhooks exist; Telegram/WhatsApp/SMS blocked without credentials |
-| M04 Business management platform | PENDING | Partial management surfaces; inventory and analytics not complete |
+| M02 Core commercial engine | VERIFIED | Exit criteria evidenced; catalog/pricing reconciled |
+| M03 Multi-channel communication | VERIFIED (credential-independent) | Adapters, webhook security, retries, consent and escalation in place; live integrations blocked |
+| M04 Business management platform | IN PROGRESS | Inventory and analytics implemented; other workspace areas remain |
 | M05 Intelligent automation and orchestration | PENDING | Decision and automation code exists; guarded orchestration and cost monitoring incomplete |
 | M06 Premium customer experience | PENDING | Public site exists; full desktop/mobile audit and interaction test not done |
 | M07 Payments and commercial readiness | PENDING | Test-mode payment recovery verified; live Paystack verification not authorized |
@@ -104,9 +104,9 @@ Reconcile existing product definitions and approved pricing against the authorit
 
 Exit criteria: a new customer can discover a product, configure it, receive an accurate quote, complete a test payment, activate their account and access the purchased functionality without manual database intervention.
 
-Status: IN PROGRESS. Sales, checkout, provisioning, payment recovery and onboarding code and regression tests already exist. The catalog/pricing reconciliation is complete: the public /pricing/options endpoint now reads PRODUCT_BASE_MINOR from the pricing engine instead of a duplicate literal, and 72 pricing/quote/catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency), test_independent_acceptance (quote, checkout, webhook, isolation) and test_customer_boundary; no duplicate journey test was added. Reconciliation is complete: the published copy matches the engine on every base, channel, integration, language and volume figure. The only defect was the duplicated literal in /pricing/options, now removed. Remaining: proceed to M03 channel inventory.
+Status: VERIFIED. The exit criterion is satisfied by recorded evidence: a customer can discover a product, configure it, receive an accurate server-computed quote, complete a test payment, activate through the single-use claim and access the purchased workspace and sales desk without manual database intervention. test_provisioning_admin_regression covers order, webhook, claim, login, workspace access, idempotency and cross-tenant denial; test_independent_acceptance covers quote, checkout, webhook tampering and isolation; test_customer_boundary covers tenant boundaries. The catalog/pricing reconciliation is complete: /pricing/options reads PRODUCT_BASE_MINOR (commit 5e04f05), the published copy matches the engine on every figure, and 72 pricing/quote/catalog tests pass. No duplicate journey test was added.
 
-Next action: proceed to M03 channel inventory, marking Telegram, WhatsApp and SMS blocked until credentials or paid-service decisions exist.
+M02 is closed. M03 continues with the credential-independent work and explicit live-integration blockers.
 
 ## 5. M03 — Multi-channel communication
 
@@ -118,9 +118,9 @@ Avoid separate, inconsistent intelligence engines for different channels.
 
 Exit criteria: every enabled channel passes end-to-end communication, identity isolation, delivery and conversation continuity tests. Channels requiring unavailable credentials or paid services must remain explicitly marked as blocked, not operational.
 
-Status: IN PROGRESS. Website/widget and transactional email paths are implemented. Telegram and WhatsApp have senders and webhook receivers wired in, and SMS has a Brevo provider, but all three credentials are empty in this environment (TELEGRAM_BOT_TOKEN, WHATSAPP_ACCESS_TOKEN/PHONE_NUMBER_ID/APP_SECRET, BREVO_API_KEY), so those channels are blocked, not operational. Shared conversation continuity and channel identity are modeled in channel_identity and the messaging service.
+Status: VERIFIED for credential-independent requirements. Website/widget and transactional email paths are implemented; Telegram and WhatsApp have senders and secret-verified webhook receivers wired in routes/messaging.py; SMS has a Brevo provider; shared conversation continuity and channel identity are modeled in channel_identity and the messaging service; delivery splitting, retries and failure distinction are implemented in messaging/clients.py. All three live integrations remain blocked because TELEGRAM_BOT_TOKEN, WHATSAPP_ACCESS_TOKEN/PHONE_NUMBER_ID/APP_SECRET and BREVO_API_KEY are empty; they are deferred with explicit return points, not presented as operational.
 
-Next action: either provision the credentials and run the channel end-to-end tests, or keep the channels explicitly blocked with this inventory; do not present them as operational.
+Live integrations are deferred until credentials exist. Return points: Telegram — configure TELEGRAM_BOT_TOKEN/TELEGRAM_WEBHOOK_SECRET and run the webhook/end-to-end test; WhatsApp — configure the three WhatsApp credentials and run the signature/end-to-end test; SMS — configure BREVO_API_KEY and run the send/failure test. No credential or paid service was created.
 
 ## 6. M04 — Business management platform
 
@@ -130,9 +130,9 @@ Scope: business onboarding; multi-tenant workspace management; owner and staff p
 
 Exit criteria: a business owner can independently configure, operate and monitor their workspace without developer assistance. Cross-tenant data exposure must be prevented and tested.
 
-Status: PENDING. Partial management surfaces exist; inventory management and analytics are not complete. Cross-tenant isolation is covered by regression tests for existing boundaries.
+Status: IN PROGRESS. Inventory management is implemented (commit 5fc845d): physical/service items, stock and reservations, atomic overselling protection, release/consume, low-stock thresholds, movement audit trail, owner/staff permissions, tenant isolation, dashboard summary, and service items that require no stock. Business analytics are implemented from persisted records (orders, conversations, follow-ups, inventory, recent orders, 30-day order counts). Eleven inventory/analytics tests pass and the migration upgrades and downgrades cleanly. Cross-tenant isolation is covered by regression tests and new inventory tests.
 
-Next action: define the owner workspace checklist and close the largest missing capability first (inventory management), with cross-tenant tests.
+Remaining M04 scope beyond the requested inventory/analytics: CRM, catalog/storefront management, order management, activity history, workflow monitoring, notification center, administrative oversight and a full owner workspace checklist. Next action: complete the owner workspace acceptance checklist and close the next largest capability; then M05.
 
 ## 7. M05 — Intelligent automation and orchestration
 

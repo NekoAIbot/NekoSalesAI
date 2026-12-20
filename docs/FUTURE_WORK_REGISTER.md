@@ -18,7 +18,7 @@ This register records work that is not currently assigned or is intentionally de
 | F10 | Structured logging, error monitoring and worker reliability | M08 observability | Medium | M08 |
 | F11 | render.yaml healthCheckPath correction (/api/v1/health/ instead of "/") | Current blueprint checks the SPA instead of the API health endpoint; deployment config change requiring owner approval | Low | M08, with owner decision |
 | F12 | Production deployment and live payment verification | M09 requires explicit owner authorization | Critical, gated | M09 |
-| F13 | Telegram, WhatsApp and SMS adapters | M03 channels requiring credentials or paid services | Deferred until credentials/commercial decision | M03 |
+| F13 | Telegram, WhatsApp and SMS live integration | M03 channels requiring credentials or paid services; adapters and webhook security already exist | Deferred until credentials/commercial decision; return points: Telegram token+secret and webhook/end-to-end test; WhatsApp three credentials and signature/end-to-end test; SMS BREVO_API_KEY and send/failure test | M03 live integration |
 | F14 | ERP/accounting integrations, voice, mobile app, enterprise administration | M10 future scope | Deferred | M10 |
 
 Rules:

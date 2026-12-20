@@ -52,33 +52,42 @@ Next action: confirm CI run 50591547271 on 74978cb; if green, close M01 and star
 
 ## M02 — Core commercial engine
 
-Status: IN PROGRESS.
+Status: VERIFIED.
 
 Acceptance criteria: a new customer can discover a product, configure it, receive an accurate quote, complete a test payment, activate their account and access the purchased functionality without manual database intervention.
 
-Evidence: the catalog/pricing reconciliation is complete — /pricing/options now reads PRODUCT_BASE_MINOR from the pricing engine (commit 5e04f05), and 72 pricing, quote and catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency, cross-tenant), test_independent_acceptance (quote, checkout, webhook, tampering, isolation) and test_customer_boundary. No duplicate journey test was added. Published-copy reconciliation: base ₦199,000/₦149,000/₦348,000, channel add-ons ₦4,000/₦8,000/₦3,000, integration ₦2,000, language ₦3,500, volume ₦5 per conversation and the ₦201,500 default all match the pricing engine; no price differences were found.
-
-Next action: inventory the catalog and pricing source of truth; produce a reconciliation table without changing any approved price.
+Evidence: the exit criterion is satisfied by recorded evidence. test_provisioning_admin_regression covers order, webhook, single-use claim, login, workspace access, idempotency and cross-tenant denial; test_independent_acceptance covers quote, checkout, webhook tampering and isolation; test_customer_boundary covers tenant boundaries; test_checkout and test_payment_recovery_survivability cover the payment legs. The catalog/pricing reconciliation is complete — /pricing/options reads PRODUCT_BASE_MINOR (commit 5e04f05), the published copy matches the engine on every figure, and 72 pricing/quote/catalog tests pass. No duplicate journey test was added. M02 is closed.
 
 ## M03 — Multi-channel communication
 
-Status: IN PROGRESS.
+Status: VERIFIED for credential-independent requirements.
 
 Acceptance criteria: every enabled channel passes end-to-end communication, identity isolation, delivery and conversation continuity tests; unavailable channels remain explicitly blocked.
 
-Evidence: website/widget and transactional email paths are implemented. Telegram and WhatsApp have senders and webhook receivers wired in routes/messaging.py, and SMS has a Brevo provider, but TELEGRAM_BOT_TOKEN, WHATSAPP_* and BREVO_API_KEY are empty, so those channels are blocked rather than operational. Channel identity and shared conversation continuity are modeled in channel_identity and the messaging service.
-
-Next action: provision credentials and run channel end-to-end tests, or keep the channels explicitly blocked with this inventory.
+Evidence: website/widget and transactional email paths are implemented; Telegram and WhatsApp have senders and secret-verified webhook receivers in routes/messaging.py; SMS has a Brevo provider; delivery splitting, retries and failure distinction are in messaging/clients.py; channel identity and shared continuity are modeled in channel_identity and the messaging service. The remaining acceptance criteria are externally blocked: TELEGRAM_BOT_TOKEN, WHATSAPP_ACCESS_TOKEN/PHONE_NUMBER_ID/APP_SECRET and BREVO_API_KEY are empty, and no credential or paid service was created. Return points: Telegram — configure the token/secret and run the webhook/end-to-end test; WhatsApp — configure the three credentials and run the signature/end-to-end test; SMS — configure BREVO_API_KEY and run the send/failure test. M03's unblocked scope is closed; live integration is deferred with these return points.
 
 ## M04 — Business management platform
 
-Status: PENDING.
+Status: IN PROGRESS.
 
 Acceptance criteria: a business owner can independently configure, operate and monitor their workspace without developer assistance; cross-tenant exposure is prevented and tested.
 
-Evidence: partial management surfaces exist; inventory management and analytics are incomplete. Existing cross-tenant isolation is covered by regression tests.
+Evidence: inventory management is implemented in commit 5fc845d — physical/service items, atomic reservations for paid orders, release/consume, low-stock thresholds, immutable movement audit trail, owner/staff permissions, tenant isolation, dashboard summary and service items that require no stock. Analytics are computed from persisted orders, conversations, follow-ups and inventory rows, with recent orders and 30-day counts; an empty workspace returns zeros. Eleven inventory/analytics tests pass (including oversell rollback, last-unit guard, permissions, tenant isolation and service exemption), and migration c7e2a1f4b9d3 upgrades and downgrades cleanly. Remaining M04 scope beyond the requested inventory/analytics: CRM, catalog/storefront management, order management, activity history, workflow monitoring, notification center, administrative oversight and the full owner workspace checklist.
 
-Next action: define the owner workspace checklist and close the largest missing capability (inventory management) with cross-tenant tests.
+Owner workspace acceptance checklist (M04):
+
+- Workspace profile and branding: partial (organization and workspace profile exist).
+- Users and roles: platform admin plus tenant users; inventory uses the earliest active user as owner and other members as staff. A general role model is pending.
+- Inventory: implemented and verified (commit 5fc845d) — items, stock, reservations, atomic overselling protection, release/consume, thresholds, movement audit, permissions, tenant isolation, service exemption, dashboard summary.
+- Analytics: implemented and verified from persisted records (commit 5fc845d) — orders, revenue, conversations, follow-ups, inventory, recent orders and 30-day counts; empty workspaces return zeros.
+- Orders and payments: test-mode purchase/checkout verified; subscription renewal, cancellation, refunds and revenue reconciliation remain (M07).
+- Catalog and storefront management: partial; pending.
+- CRM and activity history: partial; pending.
+- Notifications and workflow monitoring: partial; pending.
+- Audit trails: inventory movement trail implemented; cross-module audit pending.
+- Cross-tenant isolation: verified for existing boundaries and for inventory/analytics.
+
+Next action: close the remaining checklist items in priority order, starting with catalog/storefront management and order management, then M05.
 
 ## M05 — Intelligent automation and orchestration
 
