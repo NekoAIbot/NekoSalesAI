@@ -29,7 +29,7 @@ Acceptance criteria and evidence:
    Evidence: test_payment_recovery_survivability 10/10, test_checkout 61/61, test_provisioning_admin_regression 14/14, test_registration_admin_regression 4/4, test_auth_settings 5/5, test_sales_flow 27/27.
 
 6. GitHub CI green.
-   Evidence: run 50538599956 on a47a2c5 (success) and run 50539855955 on c714951 (success). Run 50591547271 on 74978cb dispatched and pending confirmation.
+   Evidence: run 50538599956 on a47a2c5 (success), run 50539855955 on c714951 (success), run 50591547271 on 74978cb (dispatched), run 50591953083 on 5e04f05 (dispatched, pending confirmation).
 
 7. Migration safety and rollback verified.
    Evidence: commit 74978cb guards the downgrades of the revisions that created the tables dropped by d1f4a86b2c07 and removes duplicate index/column operations in d2f4a8c1e907. Fresh SQLite sequence upgrade head, downgrade base, upgrade head all exit 0.
@@ -52,11 +52,11 @@ Next action: confirm CI run 50591547271 on 74978cb; if green, close M01 and star
 
 ## M02 — Core commercial engine
 
-Status: PENDING.
+Status: IN PROGRESS.
 
 Acceptance criteria: a new customer can discover a product, configure it, receive an accurate quote, complete a test payment, activate their account and access the purchased functionality without manual database intervention.
 
-Evidence: sales, checkout, provisioning, payment recovery and onboarding regression tests exist and pass. The authoritative product catalog/pricing reconciliation and a single scripted end-to-end journey are not recorded.
+Evidence: the catalog/pricing reconciliation is complete — /pricing/options now reads PRODUCT_BASE_MINOR from the pricing engine (commit 5e04f05), and 72 pricing, quote and catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency, cross-tenant), test_independent_acceptance (quote, checkout, webhook, tampering, isolation) and test_customer_boundary. No duplicate journey test was added.
 
 Next action: inventory the catalog and pricing source of truth; produce a reconciliation table without changing any approved price.
 

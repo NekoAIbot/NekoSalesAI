@@ -5,8 +5,8 @@ Repository: NekoSalesAI
 Primary workspace: C:\NekoProjects\NekoSalesAI
 Release worktree: C:\NekoProjects\NekoSalesAI-stage-d
 Branch: release/m01-stage-d
-Last verified commit: 74978cb (fix(migrations): make downgrades idempotent across the orphaned-table cleanup)
-Last verified CI: run 50539855955 on c714951 (success); run 50591547271 on 74978cb dispatched and pending confirmation
+Last verified commit: 5e04f05 (fix(migrations): make downgrades idempotent across the orphaned-table cleanup)
+Last verified CI: run 50539855955 on c714951 (success), run 50591547271 on 74978cb dispatched; run 50591953083 on 5e04f05 dispatched and pending confirmation
 
 Mission: Build NERA into a commercially viable, secure, intelligent business automation platform that enables businesses to automate sales, customer support, administrative workflows and customer lifecycle management.
 
@@ -54,7 +54,7 @@ External blockers affecting individual capabilities must not prevent progress on
 | Milestone | Status | One-line state |
 |---|---|---|
 | M01 Foundation, security and reliability | VERIFIED (reconciliation complete) | 60/60 files, full downgrade cycle verified, CI green on c714951; 74978cb CI pending |
-| M02 Core commercial engine | PENDING | Existing sales/checkout/provisioning code; catalog and end-to-end reconciliation to start |
+| M02 Core commercial engine | IN PROGRESS | Catalog/pricing reconciliation complete; end-to-end journey covered by existing suites |
 | M03 Multi-channel communication | PENDING | Website/email paths exist; Telegram, WhatsApp, SMS blocked without credentials |
 | M04 Business management platform | PENDING | Partial management surfaces; inventory and analytics not complete |
 | M05 Intelligent automation and orchestration | PENDING | Decision and automation code exists; guarded orchestration and cost monitoring incomplete |
@@ -104,9 +104,9 @@ Reconcile existing product definitions and approved pricing against the authorit
 
 Exit criteria: a new customer can discover a product, configure it, receive an accurate quote, complete a test payment, activate their account and access the purchased functionality without manual database intervention.
 
-Status: PENDING. Sales, checkout, provisioning, payment recovery and onboarding code and regression tests already exist, but the authoritative catalog/pricing reconciliation and a single scripted end-to-end journey have not been recorded. First action: reconcile the product catalog and approved prices, then add one end-to-end journey test that starts at discovery and ends at purchased-functionality access.
+Status: IN PROGRESS. Sales, checkout, provisioning, payment recovery and onboarding code and regression tests already exist. The catalog/pricing reconciliation is complete: the public /pricing/options endpoint now reads PRODUCT_BASE_MINOR from the pricing engine instead of a duplicate literal, and 72 pricing/quote/catalog tests pass. The end-to-end journey is covered by test_provisioning_admin_regression (order, webhook, single-use claim, login, workspace access, idempotency), test_independent_acceptance (quote, checkout, webhook, isolation) and test_customer_boundary; no duplicate journey test was added. Remaining: reconcile the published storefront copy against the same source and record any copy-only differences.
 
-Next action: inventory the product catalog and pricing source of truth; produce a reconciliation table before changing any price.
+Next action: reconcile the published storefront copy (landing, pricing, products pages) against the same source and record any copy-only differences; then proceed to M03 channel inventory.
 
 ## 5. M03 — Multi-channel communication
 

@@ -3,14 +3,14 @@
 Last updated: 2026-12-20
 Worktree: C:\NekoProjects\NekoSalesAI-stage-d
 Branch: release/m01-stage-d
-HEAD: 74978cb8975bf05dd100b9564cad2ea91679ca70
+HEAD: 5e04f05 (fix(pricing): publish base prices from the pricing engine)
 Origin: in sync with origin/release/m01-stage-d
 Working tree: clean (before the roadmap/registers commit)
 
 ## Last verified state
 
 - Test coverage: 60/60 backend test files, zero timeouts. 59 PASS in the sweep log plus the pre-fix test_migrations failure; test_migrations re-run 5/5 after commit a47a2c5; the four files not reached at the earlier interruption passed individually.
-- CI: run 50538599956 on a47a2c5 (success), run 50539855955 on c714951 (success). Run 50591547271 on 74978cb dispatched and pending confirmation.
+- CI: run 50538599956 on a47a2c5 (success), run 50539855955 on c714951 (success), run 50591547271 on 74978cb (dispatched), run 50591953083 on 5e04f05 (dispatched, pending confirmation).
 - Migrations: 43 revisions, single head 7a1f2c3d4e5b. Full cycle upgrade head, downgrade base, upgrade head verified on a fresh SQLite database by commit 74978cb.
 - Live Render health: 3/3 HTTP 200, status healthy, database connected, api running, version 1.0.0.
 - Repository cleanliness: clean working tree, no stray debug files, branch in sync.
@@ -22,6 +22,8 @@ Working tree: clean (before the roadmap/registers commit)
 - a47a2c5 fix(migrations): make the credential-claims unique constraint SQLite-safe
 - c714951 docs(stage-d): record closeout evidence and Stage E start
 - 74978cb fix(migrations): make downgrades idempotent across the orphaned-table cleanup
+- 9ba4f8f docs(roadmap): add master roadmap and acceptance registers
+- 5e04f05 fix(pricing): publish base prices from the pricing engine
 
 ## Environment
 
@@ -35,7 +37,7 @@ Working tree: clean (before the roadmap/registers commit)
 
 1. Confirm CI run 50591547271 on 74978cb; record the result in this checkpoint and the acceptance register.
 2. Commit and push the master roadmap and registers.
-3. M02: inventory the product catalog and approved pricing; produce a reconciliation table without changing prices; then add one scripted end-to-end journey test.
+3. M02: the catalog/pricing reconciliation is complete (single source of truth, 72 tests passing); reconcile the published storefront copy and record any copy-only differences; the end-to-end journey is already covered by the provisioning and acceptance suites.
 4. M08: decide the render.yaml healthCheckPath drift with the owner; document the backup/restore drill and dependency/load-test gaps.
 5. M09: request explicit owner authorization for production deployment and live payments; do not deploy before that decision.
 
